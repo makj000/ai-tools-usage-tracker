@@ -499,7 +499,12 @@ function shiftDateStr(dateStr, days) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
-function buildWeeklyCycle(todayDateStr, resetEpoch) {
+function laDayFraction(nowMs) {
+  const p = formatDateParts(nowMs);
+  return (Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second)) / 86400;
+}
+
+function buildWeeklyCycle(todayDateStr, resetEpoch, nowMs) {
   if (!Number.isInteger(resetEpoch)) return null;
   const resetDate = new Date(resetEpoch * 1000);
   const resetDateStr = laDate(resetDate.getTime());
@@ -509,10 +514,9 @@ function buildWeeklyCycle(todayDateStr, resetEpoch) {
     resetDate.getSeconds() !== 0;
   const cycleEndDateStr = includesResetDate ? resetDateStr : shiftDateStr(resetDateStr, -1);
   const cycleStartDateStr = shiftDateStr(cycleEndDateStr, -(WEEKLY_CYCLE_DAYS - 1));
-  const activeDots = Math.min(
-    WEEKLY_CYCLE_DAYS,
-    Math.max(1, dateOnlyDiffDays(cycleStartDateStr, todayDateStr) + 1)
-  );
+  const daysElapsed = Math.max(0, dateOnlyDiffDays(cycleStartDateStr, todayDateStr));
+  const dayFraction = Number.isFinite(nowMs) ? laDayFraction(nowMs) : 1;
+  const activeDots = Math.min(WEEKLY_CYCLE_DAYS, daysElapsed + dayFraction);
   return {
     totalDots: WEEKLY_CYCLE_DAYS,
     activeDots,
@@ -946,7 +950,7 @@ function buildMenubarData(daily, options = {}) {
         : Number.isInteger(rateLimits?.secondary?.resets_at) && rateLimits.secondary.resets_at > nowSec ? rateLimits.secondary.resets_at : null,
       isRemaining: hasOfficialWeeklyUsage ? officialUsage.weekly.isRemaining : false,
     },
-    weeklyCycle: buildWeeklyCycle(todayDate, Number.isInteger(officialUsage?.weekly?.resetEpoch) ? officialUsage.weekly.resetEpoch : rateLimits?.secondary?.resets_at),
+    weeklyCycle: buildWeeklyCycle(todayDate, Number.isInteger(officialUsage?.weekly?.resetEpoch) ? officialUsage.weekly.resetEpoch : rateLimits?.secondary?.resets_at, nowSec * 1000),
     weeklySpark,
     modelAlert: buildModelAlert(options.threads || [], { nowSec, modelAlertRecentSec: options.modelAlertRecentSec }),
   };

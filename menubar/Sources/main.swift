@@ -60,7 +60,7 @@ struct MenubarData: Codable {
 
     struct WeeklyCycleData: Codable {
         let totalDots: Int
-        let activeDots: Int
+        let activeDots: Double
         let resetEpoch: Double?
     }
 
@@ -168,7 +168,7 @@ final class CombinedBarView: NSView {
         let bottomPct: CGFloat
         let topIsRemaining: Bool
         let windowTimePct: CGFloat?
-        let cycleActiveDots: Int
+        let cycleActiveDots: Double
         let cycleTotalDots: Int
         let theme: ProviderTheme
         let topAlertLevel: AlertLevel
@@ -319,22 +319,41 @@ final class CombinedBarView: NSView {
         let totalDots = max(provider.cycleTotalDots, 0)
         guard totalDots > 0 else { return }
 
-        let activeDots = min(max(provider.cycleActiveDots, 0), totalDots)
+        let activeDots = min(max(provider.cycleActiveDots, 0), Double(totalDots))
         // Each dot gets an equal segment; grow to ~75% of the segment so dots
         // become short bars at wider widths and circles at narrow widths.
         let segW = width / CGFloat(totalDots)
         let dotW = max(dotSize, segW * 0.75)
         // Corner radius: full half-height (pill) when wide, full half-width (circle) when small.
         let cornerR = min(dotW, dotSize) / 2
+        let filledColor = NSColor.black.withAlphaComponent(0.92)
+        let fadedColor = NSColor.black.withAlphaComponent(0.22)
 
         for idx in 0..<totalDots {
             let dotX = x + CGFloat(idx) * segW + (segW - dotW) / 2
             let dotRect = NSRect(x: dotX, y: y, width: dotW, height: dotSize)
-            let color = idx < activeDots
-                ? NSColor.black.withAlphaComponent(0.92)
-                : NSColor.black.withAlphaComponent(0.22)
-            color.setFill()
-            NSBezierPath(roundedRect: dotRect, xRadius: cornerR, yRadius: cornerR).fill()
+            let path = NSBezierPath(roundedRect: dotRect, xRadius: cornerR, yRadius: cornerR)
+            // Fraction of this dot that's "elapsed" — 1 for past days, 0 for
+            // future days, and a growing sliver for today so the current
+            // day's dot fills in gradually instead of snapping solid at
+            // midnight.
+            let fillFraction = min(max(activeDots - Double(idx), 0), 1)
+            if fillFraction >= 1 {
+                filledColor.setFill()
+                path.fill()
+            } else if fillFraction <= 0 {
+                fadedColor.setFill()
+                path.fill()
+            } else {
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                fadedColor.setFill()
+                NSBezierPath(rect: dotRect).fill()
+                filledColor.setFill()
+                let filledWidth = dotW * CGFloat(fillFraction)
+                NSBezierPath(rect: NSRect(x: dotX, y: y, width: filledWidth, height: dotSize)).fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
     }
 }
@@ -537,7 +556,7 @@ final class ProviderStatusController {
         let cycleActiveDots = cycle?.activeDots ?? 0
         let wTimePct = windowTimePct(for: primary)
         let weekProgress: Double? = cycleTotalDots > 0
-            ? Double(cycleActiveDots) / Double(cycleTotalDots)
+            ? cycleActiveDots / Double(cycleTotalDots)
             : nil
         let topAlert = alertLevel(usedPct: Double(primaryPct), timePct: wTimePct.map(Double.init))
         let bottomAlert = alertLevel(usedPct: Double(secondaryPct), timePct: weekProgress)
@@ -918,8 +937,11 @@ final class ProviderStatusController {
         let includesResetDate = !isMidnight(date: resetDate, timeZone: timeZone)
         let cycleEndDateStr = includesResetDate ? resetDateStr : shiftDateString(resetDateStr, by: -1)
         let cycleStartDateStr = shiftDateString(cycleEndDateStr, by: -6)
-        let todayDateStr = laDateString(for: Date(), timeZone: timeZone)
-        let activeDots = min(7, max(1, dayDiff(from: cycleStartDateStr, to: todayDateStr) + 1))
+        let now = Date()
+        let todayDateStr = laDateString(for: now, timeZone: timeZone)
+        let daysElapsed = max(0, dayDiff(from: cycleStartDateStr, to: todayDateStr))
+        let dayFraction = fractionOfDayElapsed(date: now, timeZone: timeZone)
+        let activeDots = min(7.0, Double(daysElapsed) + dayFraction)
         return MenubarData.WeeklyCycleData(totalDots: 7, activeDots: activeDots, resetEpoch: resetEpoch)
     }
 
@@ -937,6 +959,14 @@ final class ProviderStatusController {
         localCalendar.timeZone = timeZone
         let components = localCalendar.dateComponents([.hour, .minute, .second], from: date)
         return components.hour == 0 && components.minute == 0 && components.second == 0
+    }
+
+    private func fractionOfDayElapsed(date: Date, timeZone: TimeZone) -> Double {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.hour, .minute, .second], from: date)
+        let seconds = Double(components.hour ?? 0) * 3600 + Double(components.minute ?? 0) * 60 + Double(components.second ?? 0)
+        return seconds / 86400
     }
 
     private func shiftDateString(_ dateStr: String, by days: Int) -> String {

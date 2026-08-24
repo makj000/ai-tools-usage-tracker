@@ -149,7 +149,7 @@ function shiftDateStr(dateStr, days) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
-function buildWeeklyCycleFromReset(todayDateStr, resetEpoch) {
+function buildWeeklyCycleFromReset(todayDateStr, resetEpoch, nowSec) {
   if (!Number.isInteger(resetEpoch)) return null;
   const resetDate = new Date(resetEpoch * 1000);
   const resetDateStr = laDateStrFromEpochSeconds(resetEpoch);
@@ -160,11 +160,18 @@ function buildWeeklyCycleFromReset(todayDateStr, resetEpoch) {
     resetDate.getSeconds() !== 0;
   const cycleEndDateStr = includesResetDate ? resetDateStr : shiftDateStr(resetDateStr, -1);
   const cycleStartDateStr = shiftDateStr(cycleEndDateStr, -6);
+  const daysElapsed = Math.max(0, dateOnlyDiffDays(cycleStartDateStr, todayDateStr));
+  const dayFraction = Number.isFinite(nowSec) ? laDayFraction(nowSec) : 1;
   return {
     totalDots: 7,
-    activeDots: Math.min(7, Math.max(1, dateOnlyDiffDays(cycleStartDateStr, todayDateStr) + 1)),
+    activeDots: Math.min(7, daysElapsed + dayFraction),
     resetEpoch,
   };
+}
+
+function laDayFraction(epochSeconds) {
+  const la = toLADate(new Date(epochSeconds * 1000).toISOString());
+  return (la.hour * 3600 + la.minute * 60 + la.second) / 86400;
 }
 
 function slugToPath(slug) { return slug.replace(/-/g, "/").replace(/^\//, ""); }
@@ -1175,7 +1182,7 @@ function buildMenubarData(wu, extraTotals, extraPurchasedSeed, options = {}) {
     } : null;
     const todayDate = wu?.daily?.date || laDateStrFromEpochSeconds(nowSec);
     const weeklyCycle = todayDate
-      ? buildWeeklyCycleFromReset(todayDate, weeklyResetEpoch)
+      ? buildWeeklyCycleFromReset(todayDate, weeklyResetEpoch, nowSec)
       : null;
     const weeklySpark = buildWeeklySpark(wu, weeklyResetEpoch, nowSec);
     return {
