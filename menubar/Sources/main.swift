@@ -1263,12 +1263,22 @@ final class WeeklySparkView: NSView {
         // popover follows the OS appearance, so a hardcoded dark-chrome
         // palette would wash out under a light appearance.
         let idleColor = NSColor.secondaryLabelColor
-        let rateStops: [NSColor] = [
-            NSColor(calibratedRed: 0.965, green: 0.788, blue: 0.627, alpha: 1),
-            NSColor(calibratedRed: 0.941, green: 0.658, blue: 0.4, alpha: 1),
-            NSColor(calibratedRed: 0.910, green: 0.525, blue: 0.227, alpha: 1),
-            NSColor(calibratedRed: 0.761, green: 0.255, blue: 0.047, alpha: 1),
-        ]
+        // Pace tiers are shades of the provider's own tint (Claude's orange,
+        // Codex's blue) rather than a fixed orange ramp, so the curve reads
+        // as "this provider's usage" instead of always looking like Claude.
+        func shade(_ color: NSColor, by amount: CGFloat) -> NSColor {
+            let rgb = color.usingColorSpace(.deviceRGB) ?? color
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            rgb.getRed(&r, green: &g, blue: &b, alpha: &a)
+            if amount >= 0 {
+                r += (1 - r) * amount; g += (1 - g) * amount; b += (1 - b) * amount
+            } else {
+                let d = 1 + amount
+                r *= d; g *= d; b *= d
+            }
+            return NSColor(calibratedRed: r, green: g, blue: b, alpha: 1)
+        }
+        let rateStops: [NSColor] = [0.55, 0.25, -0.05, -0.35].map { shade(model.tint, by: $0) }
         let maxedColor = NSColor(calibratedRed: 0.878, green: 0.365, blue: 0.290, alpha: 1)
         let resetColor = NSColor(calibratedRed: 0.290, green: 0.616, blue: 1.0, alpha: 1)
         let restFill = NSColor(calibratedRed: 0.47, green: 0.55, blue: 0.667, alpha: 0.10)
@@ -1332,7 +1342,7 @@ final class WeeklySparkView: NSView {
             return formatter.string(from: Date(timeIntervalSince1970: epoch))
         }
 
-        let headlineColor = exhaustsFirst ? rateStops[3] : resetColor
+        let headlineColor = exhaustsFirst ? maxedColor : resetColor
         let headlineText = exhaustsFirst
             ? "⚠ exhausts in \(fmtHM(hoursToExhaustion)) — before reset"
             : "✓ resets in \(fmtHM(hoursToReset))"
