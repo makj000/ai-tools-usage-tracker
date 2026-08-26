@@ -1131,14 +1131,15 @@ function buildWeeklySpark(wu, weeklyResetEpochSec, nowSec) {
 
 function buildMenubarData(wu, extraTotals, extraPurchasedSeed, options = {}) {
   const rateLimits = options.rateLimits ?? readStatuslineRateLimits();
-    // Treat cached pct as stale once the window's resets_at is in the past:
-    // Claude Code repopulates this cache only on its next API call, so after a
-    // window rollover the pct lingers at the previous (often near-full) value
-    // until traffic resumes.
+    // Claude Code repopulates this cache only on API activity, so stale 5h
+    // data can survive either past resets_at or a locally detected newer window.
     const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
     const fiveHourResetsAt = rateLimits?.five_hour?.resets_at;
     const sevenDayResetsAt = rateLimits?.seven_day?.resets_at;
-    const fiveHourFresh = typeof fiveHourResetsAt === "number" && fiveHourResetsAt > nowSec;
+    const localWindowStartSec = wu?.windowStartEpoch ? Math.floor(wu.windowStartEpoch / 1000) : null;
+    const cacheCanContainLocalWindow = typeof localWindowStartSec !== "number" ||
+      fiveHourResetsAt >= localWindowStartSec + 4.5 * 3600;
+    const fiveHourFresh = typeof fiveHourResetsAt === "number" && fiveHourResetsAt > nowSec && cacheCanContainLocalWindow;
     const sevenDayFresh = typeof sevenDayResetsAt === "number" && sevenDayResetsAt > nowSec;
     const fiveHourUsedPct = fiveHourFresh ? rateLimits?.five_hour?.used_percentage : undefined;
     const sevenDayUsedPct = sevenDayFresh ? rateLimits?.seven_day?.used_percentage : undefined;
@@ -1161,6 +1162,7 @@ function buildMenubarData(wu, extraTotals, extraPurchasedSeed, options = {}) {
       ceilingDisplay: wu.medianCeiling != null ? `$${wu.medianCeiling.toFixed(2)}` : null,
       startEpoch: wu.windowStartEpoch ? Math.floor(wu.windowStartEpoch / 1000) : null,
       endEpoch: wu.windowEndEpoch ? Math.floor(wu.windowEndEpoch / 1000) : null,
+      detail: wu.windowEndEpoch ? formatResetDetail(Math.floor(wu.windowEndEpoch / 1000)) : null,
       isRemaining: false,
     } : null;
     const weeklyMetric = typeof sevenDayUsedPct === "number" ? {

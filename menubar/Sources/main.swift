@@ -1290,6 +1290,23 @@ final class WeeklySparkView: NSView {
         let totalWeekHours = max((model.windowEndEpoch - model.windowStartEpoch) / 3600.0, 1)
         func hourOffset(_ epoch: Double) -> CGFloat { CGFloat((epoch - model.windowStartEpoch) / 3600.0) }
         func x(_ hours: CGFloat) -> CGFloat { chartX0 + max(0, min(chartW, (hours / CGFloat(totalWeekHours)) * chartW)) }
+        var laCalendar = Calendar(identifier: .gregorian)
+        laCalendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        let weekdayFmt = DateFormatter()
+        weekdayFmt.locale = Locale(identifier: "en_US_POSIX")
+        weekdayFmt.timeZone = laCalendar.timeZone
+        weekdayFmt.dateFormat = "EEE"
+        let windowStartDate = Date(timeIntervalSince1970: model.windowStartEpoch)
+        let windowEndDate = Date(timeIntervalSince1970: model.windowEndEpoch)
+        let startOfWindowDay = laCalendar.startOfDay(for: windowStartDate)
+        let nextMidnightAfterStart = laCalendar.date(byAdding: .day, value: 1, to: startOfWindowDay) ?? windowStartDate
+        var calendarDayTicks: [(epoch: Double, labelDate: Date)] = [(model.windowStartEpoch, windowStartDate)]
+        var tickDate = nextMidnightAfterStart
+        while tickDate < windowEndDate {
+            calendarDayTicks.append((tickDate.timeIntervalSince1970, tickDate))
+            guard let next = laCalendar.date(byAdding: .day, value: 1, to: tickDate) else { break }
+            tickDate = next
+        }
 
         // ---- Layout ----
         let chartPadTop: CGFloat = 3
@@ -1367,16 +1384,14 @@ final class WeeklySparkView: NSView {
 
         // ---- Day gridlines (orientation only — never the source of the countdown) ----
         let gridColor = NSColor.separatorColor.withAlphaComponent(0.6)
-        var day: CGFloat = 0
-        while day < CGFloat(totalWeekHours) {
-            let gx = x(day)
+        for tick in calendarDayTicks {
+            let gx = x(hourOffset(tick.epoch))
             let grid = NSBezierPath()
             grid.move(to: NSPoint(x: gx, y: lineTopY))
             grid.line(to: NSPoint(x: gx, y: stripY + stripH))
             grid.lineWidth = 1
             gridColor.setStroke()
             grid.stroke()
-            day += 24
         }
         let ceilingLine = NSBezierPath()
         ceilingLine.move(to: NSPoint(x: chartX0, y: y(1)))
@@ -1501,20 +1516,11 @@ final class WeeklySparkView: NSView {
         resetLine.stroke()
 
         // ---- Day-of-week labels along the axis ----
-        let calendar = Calendar(identifier: .gregorian)
-        var laCalendar = calendar
-        laCalendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
-        let weekdayFmt = DateFormatter()
-        weekdayFmt.locale = Locale(identifier: "en_US_POSIX")
-        weekdayFmt.timeZone = laCalendar.timeZone
-        weekdayFmt.dateFormat = "EEE"
-        day = 0
-        while day < CGFloat(totalWeekHours) {
-            let epoch = model.windowStartEpoch + Double(day) * 3600
-            let label = weekdayFmt.string(from: Date(timeIntervalSince1970: epoch))
-            let isToday = Calendar.current.isDateInToday(Date(timeIntervalSince1970: epoch))
-            drawText(label, x: x(day) + 2, y: axisBaselineY - 8, width: 40, font: .systemFont(ofSize: 8.5), color: isToday ? model.tint : .tertiaryLabelColor)
-            day += 24
+        let nowDate = Date(timeIntervalSince1970: model.nowEpoch)
+        for tick in calendarDayTicks {
+            let label = weekdayFmt.string(from: tick.labelDate)
+            let isToday = laCalendar.isDate(tick.labelDate, inSameDayAs: nowDate)
+            drawText(label, x: x(hourOffset(tick.epoch)) + 2, y: axisBaselineY - 8, width: 40, font: .systemFont(ofSize: 8.5), color: isToday ? model.tint : .tertiaryLabelColor)
         }
 
         // ---- Mini legend: last line of the caption block under the graph ----

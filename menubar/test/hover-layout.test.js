@@ -155,5 +155,12 @@ test("surfaces Codex reset detection in menu and hover rows", () => {
   assert.match(source, /used \(reset detected\)/);
 });
 
+test("anchors weekly spark day ticks to LA calendar midnights", () => {
+  assert.match(source, /startOfWindowDay = laCalendar\.startOfDay\(for: windowStartDate\)/);
+  assert.match(source, /calendarDayTicks: \[\(epoch: Double, labelDate: Date\)\]/);
+  assert.match(source, /laCalendar\.date\(byAdding: \.day, value: 1, to: tickDate\)/);
+  assert.doesNotMatch(source, /var day: CGFloat = 0[\s\S]*?day \+= 24/);
+});
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

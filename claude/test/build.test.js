@@ -408,6 +408,30 @@ test("keeps reset times when 5h and weekly windows have usage", () => {
   assert.strictEqual(data.extraPurchased, 20);
 });
 
+test("ignores future 5h cache when local window proves it is stale", () => {
+  const nowSec = Math.floor(Date.parse("2026-08-26T23:07:00.000Z") / 1000);
+  const localStartSec = Math.floor(Date.parse("2026-08-26T23:00:00.000Z") / 1000);
+  const staleReset = Math.floor(Date.parse("2026-08-27T02:31:00.000Z") / 1000);
+  const localEndSec = localStartSec + 5 * 3600;
+  const data = buildMenubarData({
+    currentUsage: 2.25,
+    medianCeiling: 10,
+    pctUsed: 0.225,
+    windowStartEpoch: localStartSec * 1000,
+    windowEndEpoch: localEndSec * 1000,
+  }, { cost: 0 }, null, {
+    nowSec,
+    rateLimits: {
+      five_hour: { used_percentage: 0, resets_at: staleReset },
+    },
+  });
+
+  assert.strictEqual(data.primary.usageDisplay, "$2.25");
+  assert.strictEqual(data.primary.startEpoch, localStartSec);
+  assert.strictEqual(data.primary.endEpoch, localEndSec);
+  assert.match(data.primary.detail, /^resets /);
+});
+
 test("passes through usageCreditsBalance and usageCreditsUrl when set", () => {
   const data = buildMenubarData(null, { cost: 0 }, null, {
     nowSec: 1_000_000,
