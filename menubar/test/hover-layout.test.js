@@ -205,5 +205,15 @@ test("draws the exhaustion projection as a night-flat / day-sloped staircase, no
   assert.doesNotMatch(source, /proj\.line\(to: NSPoint\(x: exhaustX, y: y\(1\)\)\)/);
 });
 
+test("draws the projection line whenever there's a traced pace, not only when exhaustion is projected", () => {
+  // Regression: projectionSteps already traces the staircase out to reset
+  // even when the account's pace would never hit the ceiling before then,
+  // but drawing was gated on hoursToExhaustion.isFinite — which stays
+  // infinite in exactly that case, so light-usage accounts (e.g. Claude at
+  // a few percent used) got no projection line drawn at all.
+  assert.match(source, /if projectionSteps\.count > 1 \{/);
+  assert.doesNotMatch(source, /if hoursToExhaustion\.isFinite \{\s*\n\s*let proj = NSBezierPath/);
+});
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

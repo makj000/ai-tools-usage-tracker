@@ -1565,10 +1565,15 @@ final class WeeklySparkView: NSView {
             NSBezierPath(rect: NSRect(x: cx, y: stripY + 1.5, width: cellW, height: stripH - 3)).fill()
         }
 
-        // ---- Projection: night-flat / day-sloped staircase to the ceiling ----
+        // ---- Projection: night-flat / day-sloped staircase, to the ceiling
+        // if exhaustion is projected before reset, otherwise out to reset
+        // itself — projectionSteps already traces that far either way, so
+        // this only needs to gate on there being a trace at all (not on
+        // hoursToExhaustion specifically, which stays infinite whenever the
+        // pace wouldn't exhaust the window before it resets).
         let nowX = x(nowHourOffset)
         let nowY = y(cum[nowIdx - 1])
-        if hoursToExhaustion.isFinite {
+        if projectionSteps.count > 1 {
             let proj = NSBezierPath()
             for (i, step) in projectionSteps.enumerated() {
                 let px = min(x(nowHourOffset + CGFloat(step.hours)), chartX0 + chartW - 1)
