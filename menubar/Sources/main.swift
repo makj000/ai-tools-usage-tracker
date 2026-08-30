@@ -1352,10 +1352,16 @@ final class WeeklySparkView: NSView {
         let overallAvgRate = nowIdx > 0 ? observedTotal / Double(nowIdx) : 0
         // Hour-of-day buckets not yet observed this week (e.g. early in the
         // window) fall back to the overall average rather than 0, so an
-        // unseen hour doesn't look artificially idle.
+        // unseen hour doesn't look artificially idle. Buckets seen only once
+        // or twice are shrunk toward that same average (Laplace-style
+        // smoothing, weight = 3 pseudo-observations) rather than trusted
+        // outright — early in a fresh weekly window a single quiet hour
+        // would otherwise get replayed as "always idle" on all 7 days.
+        let profilePriorWeight = 3.0
         var hourlyProfile = [Double](repeating: overallAvgRate, count: 24)
         for h in 0..<24 where hourBucketCount[h] > 0 {
-            hourlyProfile[h] = hourBucketSum[h] / Double(hourBucketCount[h])
+            let n = Double(hourBucketCount[h])
+            hourlyProfile[h] = (hourBucketSum[h] + profilePriorWeight * overallAvgRate) / (n + profilePriorWeight)
         }
         let pctScale = observedTotal > 0 ? model.currentPct / observedTotal : 0
 

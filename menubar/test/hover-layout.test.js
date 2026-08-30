@@ -191,5 +191,14 @@ test("draws projected idle-run bands into the future, not just observed history"
   assert.match(source, /setDashed\(band, \[3, 2\]\)/);
 });
 
+test("shrinks sparsely-observed hour-of-day buckets toward the overall average", () => {
+  // Regression: right after a weekly reset there's only a handful of hourly
+  // buckets total, so a single zero-cost hour was being trusted as "this
+  // hour is always idle" and replayed across all 7 days of the projection —
+  // wildly over-drawing the future idle bands.
+  assert.match(source, /let profilePriorWeight = 3\.0/);
+  assert.match(source, /hourlyProfile\[h\] = \(hourBucketSum\[h\] \+ profilePriorWeight \* overallAvgRate\) \/ \(n \+ profilePriorWeight\)/);
+});
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
