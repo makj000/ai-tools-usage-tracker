@@ -58,10 +58,18 @@ test("uses the long one-click menu content for mouseover", () => {
   assert.match(source, /let group = controller\.hoverMenuRows\(target: self\)/);
   assert.doesNotMatch(source, /let group = controller\.hoverSummaryLines\(\)/);
   assert.match(source, /rows\.append\(\.text\("Version: \\\(AppVersion\.current\)", nil\)\)/);
-  assert.match(source, /rows\.append\(\.button\(title: "Refresh", tint: nil\)/);
+  assert.match(source, /rows\.append\(\.button\(\s*title: hoverRefreshInFlight \? "Refreshing…" : "Refresh",\s*tint: hoverRefreshInFlight \? \.secondaryLabelColor : nil\s*\)/);
   assert.match(source, /rows\.append\(\.button\(title: "Restart", tint: nil\)/);
   assert.match(source, /rows\.append\(\.slider\(label: "Width", value: Double\(barItemWidth\), minValue: 10, maxValue: 120\)/);
   assert.match(source, /rows\.append\(\.button\(title: "Quit", tint: nil\)/);
+});
+
+test("gives the hover Refresh button an immediate click cue and a stuck-flag safety net", () => {
+  assert.match(source, /private var hoverRefreshInFlight = false/);
+  assert.match(source, /guard !hoverRefreshInFlight else \{ return \}/);
+  assert.match(source, /hoverRefreshInFlight = true/);
+  assert.match(source, /private func clearHoverRefreshFlagIfIdle\(\)/);
+  assert.match(source, /DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ 5, execute: resetItem\)/);
 });
 
 test("renders the bar-width control as a real slider, not a placeholder label", () => {

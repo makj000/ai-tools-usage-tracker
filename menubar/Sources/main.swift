@@ -1656,6 +1656,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let buildQueue = DispatchQueue(label: "agentic-tool-usage-tracker.menubar-build")
     private var claudeBuildInFlight = false
     private var codexBuildInFlight = false
+    // Drives the hover panel's "Refresh" row label/tint. Separate from
+    // claudeBuildInFlight/codexBuildInFlight because those only flip true
+    // once a background build actually starts — a click needs to read back
+    // instantly, before that.
+    private var hoverRefreshInFlight = false
+    private var hoverRefreshResetWorkItem: DispatchWorkItem?
     private var activeModelNotificationKeys = Set<String>()
 
     private var barItemWidth: CGFloat {
@@ -1886,7 +1892,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !rows.isEmpty { rows.append(.separator) }
         rows.append(.text("Version: \(AppVersion.current)", nil))
         rows.append(.separator)
-        rows.append(.button(title: "Refresh", tint: nil) { [weak self] in self?.runHoverRefreshNow() })
+        rows.append(.button(
+            title: hoverRefreshInFlight ? "Refreshing…" : "Refresh",
+            tint: hoverRefreshInFlight ? .secondaryLabelColor : nil
+        ) { [weak self] in self?.runHoverRefreshNow() })
         rows.append(.button(title: "Restart", tint: nil) { [weak self] in self?.runHoverRestartApp() })
         rows.append(.slider(label: "Width", value: Double(barItemWidth), minValue: 10, maxValue: 120) { [weak self] newWidth in
             self?.applyBarWidth(newWidth)
@@ -1932,6 +1941,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.runMenubarBuild(scriptURL: Self.claudeBuildScriptURL)
             DispatchQueue.main.async { [weak self] in
                 self?.claudeBuildInFlight = false
+                self?.clearHoverRefreshFlagIfIdle()
                 self?.refreshFromDataFiles()
             }
         }
@@ -1945,9 +1955,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.runMenubarBuild(scriptURL: Self.codexBuildScriptURL)
             DispatchQueue.main.async { [weak self] in
                 self?.codexBuildInFlight = false
+                self?.clearHoverRefreshFlagIfIdle()
                 self?.refreshFromDataFiles()
             }
         }
+    }
+
+    private func clearHoverRefreshFlagIfIdle() {
+        guard !claudeBuildInFlight, !codexBuildInFlight else { return }
+        hoverRefreshResetWorkItem?.cancel()
+        hoverRefreshResetWorkItem = nil
+        hoverRefreshInFlight = false
     }
 
     private func runMenubarBuild(scriptURL: URL) {
@@ -1980,7 +1998,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func runHoverRefreshNow() {
+        guard !hoverRefreshInFlight else { return }
+        hoverRefreshInFlight = true
+        refreshFromDataFiles() // repaints the hover row immediately with "Refreshing…"
         refreshAll()
+
+        // Safety net: if neither build ever actually starts (e.g. build
+        // scripts missing), nothing else would clear the flag and the
+        // button would say "Refreshing…" forever.
+        let resetItem = DispatchWorkItem { [weak self] in
+            self?.clearHoverRefreshFlagIfIdle()
+            self?.refreshFromDataFiles()
+        }
+        hoverRefreshResetWorkItem?.cancel()
+        hoverRefreshResetWorkItem = resetItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: resetItem)
     }
 
     @objc private func restartApp() {
