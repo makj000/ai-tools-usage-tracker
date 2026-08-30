@@ -1360,9 +1360,10 @@ final class WeeklySparkView: NSView {
         }
 
         let headlineColor = exhaustsFirst ? maxedColor : resetColor
+        let usedPct = Int((model.currentPct * 100).rounded())
         let headlineText = exhaustsFirst
-            ? "⚠ exhausts in \(fmtHM(hoursToExhaustion)) — before reset"
-            : "✓ resets in \(fmtHM(hoursToReset))"
+            ? "\(usedPct)% used — ⚠ exhausts in \(fmtHM(hoursToExhaustion)) — before reset"
+            : "\(usedPct)% used — ✓ resets in \(fmtHM(hoursToReset))"
         let exhaustEpoch = model.nowEpoch + Double(hoursToExhaustion) * 3600
         let subText = exhaustsFirst
             ? "at this pace, ~\(fmtClock(exhaustEpoch)) · resets \(fmtClock(model.windowEndEpoch))"
