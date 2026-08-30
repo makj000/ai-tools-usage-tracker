@@ -1360,7 +1360,12 @@ final class WeeklySparkView: NSView {
         let daytimeRate = daytimeCount > 0 ? daytimeSum / Double(daytimeCount) : overallAvgRate
         let pctScale = observedTotal > 0 ? model.currentPct / observedTotal : 0
 
+        // Traced alongside hoursToExhaustion so the projection line drawn
+        // later can follow the same night-flat / day-sloped shape instead
+        // of a single straight line to the ceiling — (hours from now,
+        // cumulative pct consumed since now) at every hour boundary.
         var hoursToExhaustion: CGFloat = .infinity
+        var projectionSteps: [(hours: Double, consumed: Double)] = [(0, 0)]
         if nowIdx > 0, pctScale > 0 {
             let remainingCapacity = Double(max(0, 1 - cum[nowIdx - 1]))
             var consumed = 0.0
@@ -1370,11 +1375,14 @@ final class WeeklySparkView: NSView {
                 let stepEpoch = model.nowEpoch + Double(step) * 3600
                 let stepRate = isNightHour(stepEpoch) ? 0 : daytimeRate * pctScale
                 if stepRate > 0, consumed + stepRate >= remainingCapacity {
-                    hoursToExhaustion = CGFloat(step) + CGFloat((remainingCapacity - consumed) / stepRate)
+                    let frac = (remainingCapacity - consumed) / stepRate
+                    hoursToExhaustion = CGFloat(step) + CGFloat(frac)
+                    projectionSteps.append((Double(step) + frac, remainingCapacity))
                     break
                 }
                 consumed += stepRate
                 step += 1
+                projectionSteps.append((Double(step), consumed))
             }
         }
         let exhaustsFirst = hoursToExhaustion < hoursToReset
@@ -1557,16 +1565,19 @@ final class WeeklySparkView: NSView {
             NSBezierPath(rect: NSRect(x: cx, y: stripY + 1.5, width: cellW, height: stripH - 3)).fill()
         }
 
-        // ---- Projection: last 24h pace extrapolated to the ceiling ----
+        // ---- Projection: night-flat / day-sloped staircase to the ceiling ----
         let nowX = x(nowHourOffset)
         let nowY = y(cum[nowIdx - 1])
         if hoursToExhaustion.isFinite {
-            let exhaustX = min(nowX + (hoursToExhaustion / CGFloat(totalWeekHours)) * chartW, chartX0 + chartW - 1)
             let proj = NSBezierPath()
-            proj.move(to: NSPoint(x: nowX, y: nowY))
-            proj.line(to: NSPoint(x: exhaustX, y: y(1)))
+            for (i, step) in projectionSteps.enumerated() {
+                let px = min(x(nowHourOffset + CGFloat(step.hours)), chartX0 + chartW - 1)
+                let py = y(cum[nowIdx - 1] + CGFloat(step.consumed))
+                if i == 0 { proj.move(to: NSPoint(x: px, y: py)) } else { proj.line(to: NSPoint(x: px, y: py)) }
+            }
             proj.lineWidth = 1.3
             proj.lineCapStyle = .round
+            proj.lineJoinStyle = .round
             setDashed(proj, [2.5, 2.5])
             rateStops[2].withAlphaComponent(0.6).setStroke()
             proj.stroke()

@@ -194,5 +194,16 @@ test("draws future night bands for every 12am-8am LA stretch in the projection r
   assert.match(source, /setDashed\(band, \[3, 2\]\)/);
 });
 
+test("draws the exhaustion projection as a night-flat / day-sloped staircase, not one straight line", () => {
+  // Regression: the dashed projection line was a single straight segment
+  // from "now" to the ceiling, so it kept sloping upward through the
+  // assumed-idle night hours even though the underlying math (and the gray
+  // night bands) already treat those hours as zero usage.
+  assert.match(source, /var projectionSteps: \[\(hours: Double, consumed: Double\)\] = \[\(0, 0\)\]/);
+  assert.match(source, /projectionSteps\.append\(\(Double\(step\), consumed\)\)/);
+  assert.match(source, /for \(i, step\) in projectionSteps\.enumerated\(\)/);
+  assert.doesNotMatch(source, /proj\.line\(to: NSPoint\(x: exhaustX, y: y\(1\)\)\)/);
+});
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
