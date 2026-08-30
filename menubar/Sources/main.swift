@@ -1458,6 +1458,45 @@ final class WeeklySparkView: NSView {
             band.stroke()
         }
 
+        // ---- Future idle-run bands: same visualization, projected forward
+        // from the hour-of-day profile that drives hoursToExhaustion — so
+        // the projection region actually shows *where* the expected quiet
+        // nights are instead of just a single dashed line to the ceiling.
+        // Dashed stroke marks these as projected rather than observed.
+        if overallAvgRate > 0 {
+            let idleThreshold = overallAvgRate * 0.15
+            var futureRestRuns: [(CGFloat, CGFloat)] = []
+            var runStartOffset: CGFloat? = nil
+            let totalFutureHours = max(Int(ceil(totalWeekHours - Double(nowHourOffset))), 0)
+            for step in 0...totalFutureHours {
+                let stepEpoch = model.nowEpoch + Double(step) * 3600
+                let offset = min(CGFloat(totalWeekHours), hourOffset(stepEpoch))
+                let hod = laCalendar.component(.hour, from: Date(timeIntervalSince1970: stepEpoch))
+                let isIdle = hourlyProfile[hod] <= idleThreshold
+                if isIdle {
+                    if runStartOffset == nil { runStartOffset = offset }
+                } else if let s = runStartOffset {
+                    if offset - s >= 4 { futureRestRuns.append((s, offset)) }
+                    runStartOffset = nil
+                }
+                if offset >= CGFloat(totalWeekHours) { break }
+            }
+            if let s = runStartOffset, CGFloat(totalWeekHours) - s >= 4 {
+                futureRestRuns.append((s, CGFloat(totalWeekHours)))
+            }
+            for (s, e) in futureRestRuns {
+                let bx = x(s)
+                let bw = x(e) - bx
+                let band = NSBezierPath(roundedRect: NSRect(x: bx, y: stripY - 0.5, width: bw, height: stripH + 1), xRadius: 2.5, yRadius: 2.5)
+                restFill.setFill()
+                NSBezierPath(rect: NSRect(x: bx, y: lineTopY, width: bw, height: stripY + stripH - lineTopY)).fill()
+                restStroke.setStroke()
+                band.lineWidth = 0.8
+                setDashed(band, [3, 2])
+                band.stroke()
+            }
+        }
+
         // ---- Cumulative line: colored runs by pace, gray when idle ----
         var points: [NSPoint] = [NSPoint(x: chartX0, y: y(0))]
         for i in 0..<nowIdx { points.append(NSPoint(x: x(hourOffsets[i]), y: y(cum[i]))) }

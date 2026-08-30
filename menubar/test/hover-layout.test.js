@@ -182,5 +182,14 @@ test("projects weekly exhaustion off an hour-of-day profile, not a flat recent-h
   assert.doesNotMatch(source, /let ratePerHour = \(cum\[nowIdx - 1\]/);
 });
 
+test("draws projected idle-run bands into the future, not just observed history", () => {
+  assert.match(source, /Future idle-run bands/);
+  assert.match(source, /let idleThreshold = overallAvgRate \* 0\.15/);
+  assert.match(source, /var futureRestRuns: \[\(CGFloat, CGFloat\)\] = \[\]/);
+  // Dashed, not solid, so a projected band reads differently from an
+  // observed one drawn with the same fill/stroke colors above it.
+  assert.match(source, /setDashed\(band, \[3, 2\]\)/);
+});
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
