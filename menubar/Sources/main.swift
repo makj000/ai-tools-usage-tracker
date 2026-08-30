@@ -1336,33 +1336,28 @@ final class WeeklySparkView: NSView {
         let nowHourOffset = min(CGFloat(totalWeekHours), hourOffset(model.nowEpoch))
         let hoursToReset = max(0, CGFloat(totalWeekHours) - nowHourOffset)
 
-        // ---- Hour-of-day usage profile: projects future pace along this
-        // window's own day/night rhythm instead of a flat recent-hours
-        // average, so a quiet overnight stretch isn't smeared evenly across
-        // the next 24h of projection (and a busy daytime pace isn't either) —
-        // a flat average lands the "exhausts at" estimate in the middle of
-        // hours that are historically idle.
-        var hourBucketSum = [Double](repeating: 0, count: 24)
-        var hourBucketCount = [Int](repeating: 0, count: 24)
-        for i in 0..<nowIdx {
-            let hod = laCalendar.component(.hour, from: Date(timeIntervalSince1970: model.hourly[i].epoch))
-            hourBucketSum[hod] += flat[i]
-            hourBucketCount[hod] += 1
+        // ---- Night-hours assumption: 12am–8am LA is always treated as no
+        // usage, rather than inferred from the window's own history — a
+        // fixed, predictable rule beats trying to detect a day/night rhythm
+        // from a partial week of data (which is noisy right after a reset).
+        let nightStartHour = 0
+        let nightEndHour = 8 // exclusive
+        func isNightHour(_ epoch: Double) -> Bool {
+            let hod = laCalendar.component(.hour, from: Date(timeIntervalSince1970: epoch))
+            return hod >= nightStartHour && hod < nightEndHour
         }
         let overallAvgRate = nowIdx > 0 ? observedTotal / Double(nowIdx) : 0
-        // Hour-of-day buckets not yet observed this week (e.g. early in the
-        // window) fall back to the overall average rather than 0, so an
-        // unseen hour doesn't look artificially idle. Buckets seen only once
-        // or twice are shrunk toward that same average (Laplace-style
-        // smoothing, weight = 3 pseudo-observations) rather than trusted
-        // outright — early in a fresh weekly window a single quiet hour
-        // would otherwise get replayed as "always idle" on all 7 days.
-        let profilePriorWeight = 3.0
-        var hourlyProfile = [Double](repeating: overallAvgRate, count: 24)
-        for h in 0..<24 where hourBucketCount[h] > 0 {
-            let n = Double(hourBucketCount[h])
-            hourlyProfile[h] = (hourBucketSum[h] + profilePriorWeight * overallAvgRate) / (n + profilePriorWeight)
+        // Daytime pace comes only from observed daytime hours, so real
+        // overnight zeros don't drag the rate down and get double-counted
+        // once the projection already zeroes out every future night on its
+        // own.
+        var daytimeSum = 0.0
+        var daytimeCount = 0
+        for i in 0..<nowIdx where !isNightHour(model.hourly[i].epoch) {
+            daytimeSum += flat[i]
+            daytimeCount += 1
         }
+        let daytimeRate = daytimeCount > 0 ? daytimeSum / Double(daytimeCount) : overallAvgRate
         let pctScale = observedTotal > 0 ? model.currentPct / observedTotal : 0
 
         var hoursToExhaustion: CGFloat = .infinity
@@ -1373,8 +1368,7 @@ final class WeeklySparkView: NSView {
             let maxSteps = Int(ceil(totalWeekHours - Double(nowHourOffset))) + 1
             while consumed < remainingCapacity, step < maxSteps {
                 let stepEpoch = model.nowEpoch + Double(step) * 3600
-                let hod = laCalendar.component(.hour, from: Date(timeIntervalSince1970: stepEpoch))
-                let stepRate = hourlyProfile[hod] * pctScale
+                let stepRate = isNightHour(stepEpoch) ? 0 : daytimeRate * pctScale
                 if stepRate > 0, consumed + stepRate >= remainingCapacity {
                     hoursToExhaustion = CGFloat(step) + CGFloat((remainingCapacity - consumed) / stepRate)
                     break
@@ -1464,43 +1458,38 @@ final class WeeklySparkView: NSView {
             band.stroke()
         }
 
-        // ---- Future idle-run bands: same visualization, projected forward
-        // from the hour-of-day profile that drives hoursToExhaustion — so
-        // the projection region actually shows *where* the expected quiet
-        // nights are instead of just a single dashed line to the ceiling.
-        // Dashed stroke marks these as projected rather than observed.
-        if overallAvgRate > 0 {
-            let idleThreshold = overallAvgRate * 0.15
-            var futureRestRuns: [(CGFloat, CGFloat)] = []
-            var runStartOffset: CGFloat? = nil
-            let totalFutureHours = max(Int(ceil(totalWeekHours - Double(nowHourOffset))), 0)
-            for step in 0...totalFutureHours {
-                let stepEpoch = model.nowEpoch + Double(step) * 3600
-                let offset = min(CGFloat(totalWeekHours), hourOffset(stepEpoch))
-                let hod = laCalendar.component(.hour, from: Date(timeIntervalSince1970: stepEpoch))
-                let isIdle = hourlyProfile[hod] <= idleThreshold
-                if isIdle {
-                    if runStartOffset == nil { runStartOffset = offset }
-                } else if let s = runStartOffset {
-                    if offset - s >= 4 { futureRestRuns.append((s, offset)) }
-                    runStartOffset = nil
-                }
-                if offset >= CGFloat(totalWeekHours) { break }
+        // ---- Future night bands: same visualization as the observed
+        // idle-run bands above, drawn for every 12am–8am LA stretch in the
+        // projection region — the fixed night-hours assumption above,
+        // rather than anything inferred from data. Dashed stroke marks
+        // these as projected rather than observed.
+        var futureRestRuns: [(CGFloat, CGFloat)] = []
+        var runStartOffset: CGFloat? = nil
+        let totalFutureHours = max(Int(ceil(totalWeekHours - Double(nowHourOffset))), 0)
+        for step in 0...totalFutureHours {
+            let stepEpoch = model.nowEpoch + Double(step) * 3600
+            let offset = min(CGFloat(totalWeekHours), hourOffset(stepEpoch))
+            if isNightHour(stepEpoch) {
+                if runStartOffset == nil { runStartOffset = offset }
+            } else if let s = runStartOffset {
+                futureRestRuns.append((s, offset))
+                runStartOffset = nil
             }
-            if let s = runStartOffset, CGFloat(totalWeekHours) - s >= 4 {
-                futureRestRuns.append((s, CGFloat(totalWeekHours)))
-            }
-            for (s, e) in futureRestRuns {
-                let bx = x(s)
-                let bw = x(e) - bx
-                let band = NSBezierPath(roundedRect: NSRect(x: bx, y: stripY - 0.5, width: bw, height: stripH + 1), xRadius: 2.5, yRadius: 2.5)
-                restFill.setFill()
-                NSBezierPath(rect: NSRect(x: bx, y: lineTopY, width: bw, height: stripY + stripH - lineTopY)).fill()
-                restStroke.setStroke()
-                band.lineWidth = 0.8
-                setDashed(band, [3, 2])
-                band.stroke()
-            }
+            if offset >= CGFloat(totalWeekHours) { break }
+        }
+        if let s = runStartOffset {
+            futureRestRuns.append((s, CGFloat(totalWeekHours)))
+        }
+        for (s, e) in futureRestRuns {
+            let bx = x(s)
+            let bw = x(e) - bx
+            let band = NSBezierPath(roundedRect: NSRect(x: bx, y: stripY - 0.5, width: bw, height: stripH + 1), xRadius: 2.5, yRadius: 2.5)
+            restFill.setFill()
+            NSBezierPath(rect: NSRect(x: bx, y: lineTopY, width: bw, height: stripY + stripH - lineTopY)).fill()
+            restStroke.setStroke()
+            band.lineWidth = 0.8
+            setDashed(band, [3, 2])
+            band.stroke()
         }
 
         // ---- Cumulative line: colored runs by pace, gray when idle ----

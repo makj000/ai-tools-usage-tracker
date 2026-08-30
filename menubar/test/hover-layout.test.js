@@ -170,34 +170,28 @@ test("anchors weekly spark day ticks to LA calendar midnights", () => {
   assert.doesNotMatch(source, /var day: CGFloat = 0[\s\S]*?day \+= 24/);
 });
 
-test("projects weekly exhaustion off an hour-of-day profile, not a flat recent-hours average", () => {
-  assert.match(source, /var hourBucketSum = \[Double\]\(repeating: 0, count: 24\)/);
-  assert.match(source, /var hourBucketCount = \[Int\]\(repeating: 0, count: 24\)/);
-  assert.match(source, /laCalendar\.component\(\.hour, from: Date\(timeIntervalSince1970: model\.hourly\[i\]\.epoch\)\)/);
-  assert.match(source, /var hourlyProfile = \[Double\]\(repeating: overallAvgRate, count: 24\)/);
-  // Regression: the old projection averaged the last 24 hourly buckets flat,
-  // so a quiet overnight stretch got smeared evenly across the next day's
-  // projection instead of showing up as an idle period in it.
+test("projects weekly exhaustion assuming no usage 12am-8am LA, not an inferred day/night rhythm", () => {
+  assert.match(source, /let nightStartHour = 0/);
+  assert.match(source, /let nightEndHour = 8 \/\/ exclusive/);
+  assert.match(source, /func isNightHour\(_ epoch: Double\) -> Bool/);
+  assert.match(source, /hod >= nightStartHour && hod < nightEndHour/);
+  assert.match(source, /let stepRate = isNightHour\(stepEpoch\) \? 0 : daytimeRate \* pctScale/);
+  // Regression: an earlier version inferred the day/night rhythm from the
+  // window's own history (a flat recent-hours average, then a data-driven
+  // hour-of-day profile) — both got fooled by sparse or noisy data right
+  // after a weekly reset. A fixed assumption sidesteps that entirely.
   assert.doesNotMatch(source, /let lookback = min\(24, nowIdx\)/);
-  assert.doesNotMatch(source, /let ratePerHour = \(cum\[nowIdx - 1\]/);
+  assert.doesNotMatch(source, /var hourlyProfile/);
+  assert.doesNotMatch(source, /profilePriorWeight/);
 });
 
-test("draws projected idle-run bands into the future, not just observed history", () => {
-  assert.match(source, /Future idle-run bands/);
-  assert.match(source, /let idleThreshold = overallAvgRate \* 0\.15/);
+test("draws future night bands for every 12am-8am LA stretch in the projection region", () => {
+  assert.match(source, /Future night bands/);
   assert.match(source, /var futureRestRuns: \[\(CGFloat, CGFloat\)\] = \[\]/);
+  assert.match(source, /if isNightHour\(stepEpoch\) \{/);
   // Dashed, not solid, so a projected band reads differently from an
   // observed one drawn with the same fill/stroke colors above it.
   assert.match(source, /setDashed\(band, \[3, 2\]\)/);
-});
-
-test("shrinks sparsely-observed hour-of-day buckets toward the overall average", () => {
-  // Regression: right after a weekly reset there's only a handful of hourly
-  // buckets total, so a single zero-cost hour was being trusted as "this
-  // hour is always idle" and replayed across all 7 days of the projection —
-  // wildly over-drawing the future idle bands.
-  assert.match(source, /let profilePriorWeight = 3\.0/);
-  assert.match(source, /hourlyProfile\[h\] = \(hourBucketSum\[h\] \+ profilePriorWeight \* overallAvgRate\) \/ \(n \+ profilePriorWeight\)/);
 });
 
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
