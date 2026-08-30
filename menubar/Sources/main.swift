@@ -1336,13 +1336,46 @@ final class WeeklySparkView: NSView {
         let nowHourOffset = min(CGFloat(totalWeekHours), hourOffset(model.nowEpoch))
         let hoursToReset = max(0, CGFloat(totalWeekHours) - nowHourOffset)
 
-        let lookback = min(24, nowIdx)
+        // ---- Hour-of-day usage profile: projects future pace along this
+        // window's own day/night rhythm instead of a flat recent-hours
+        // average, so a quiet overnight stretch isn't smeared evenly across
+        // the next 24h of projection (and a busy daytime pace isn't either) —
+        // a flat average lands the "exhausts at" estimate in the middle of
+        // hours that are historically idle.
+        var hourBucketSum = [Double](repeating: 0, count: 24)
+        var hourBucketCount = [Int](repeating: 0, count: 24)
+        for i in 0..<nowIdx {
+            let hod = laCalendar.component(.hour, from: Date(timeIntervalSince1970: model.hourly[i].epoch))
+            hourBucketSum[hod] += flat[i]
+            hourBucketCount[hod] += 1
+        }
+        let overallAvgRate = nowIdx > 0 ? observedTotal / Double(nowIdx) : 0
+        // Hour-of-day buckets not yet observed this week (e.g. early in the
+        // window) fall back to the overall average rather than 0, so an
+        // unseen hour doesn't look artificially idle.
+        var hourlyProfile = [Double](repeating: overallAvgRate, count: 24)
+        for h in 0..<24 where hourBucketCount[h] > 0 {
+            hourlyProfile[h] = hourBucketSum[h] / Double(hourBucketCount[h])
+        }
+        let pctScale = observedTotal > 0 ? model.currentPct / observedTotal : 0
+
         var hoursToExhaustion: CGFloat = .infinity
-        if nowIdx > 0, lookback > 0 {
-            let startI = nowIdx - lookback
-            let ratePerHour = (cum[nowIdx - 1] - (startI > 0 ? cum[startI - 1] : 0)) / CGFloat(lookback)
-            let remainingCapacity = max(0, 1 - cum[nowIdx - 1])
-            if ratePerHour > 0 { hoursToExhaustion = remainingCapacity / ratePerHour }
+        if nowIdx > 0, pctScale > 0 {
+            let remainingCapacity = Double(max(0, 1 - cum[nowIdx - 1]))
+            var consumed = 0.0
+            var step = 0
+            let maxSteps = Int(ceil(totalWeekHours - Double(nowHourOffset))) + 1
+            while consumed < remainingCapacity, step < maxSteps {
+                let stepEpoch = model.nowEpoch + Double(step) * 3600
+                let hod = laCalendar.component(.hour, from: Date(timeIntervalSince1970: stepEpoch))
+                let stepRate = hourlyProfile[hod] * pctScale
+                if stepRate > 0, consumed + stepRate >= remainingCapacity {
+                    hoursToExhaustion = CGFloat(step) + CGFloat((remainingCapacity - consumed) / stepRate)
+                    break
+                }
+                consumed += stepRate
+                step += 1
+            }
         }
         let exhaustsFirst = hoursToExhaustion < hoursToReset
 

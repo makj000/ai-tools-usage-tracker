@@ -170,5 +170,17 @@ test("anchors weekly spark day ticks to LA calendar midnights", () => {
   assert.doesNotMatch(source, /var day: CGFloat = 0[\s\S]*?day \+= 24/);
 });
 
+test("projects weekly exhaustion off an hour-of-day profile, not a flat recent-hours average", () => {
+  assert.match(source, /var hourBucketSum = \[Double\]\(repeating: 0, count: 24\)/);
+  assert.match(source, /var hourBucketCount = \[Int\]\(repeating: 0, count: 24\)/);
+  assert.match(source, /laCalendar\.component\(\.hour, from: Date\(timeIntervalSince1970: model\.hourly\[i\]\.epoch\)\)/);
+  assert.match(source, /var hourlyProfile = \[Double\]\(repeating: overallAvgRate, count: 24\)/);
+  // Regression: the old projection averaged the last 24 hourly buckets flat,
+  // so a quiet overnight stretch got smeared evenly across the next day's
+  // projection instead of showing up as an idle period in it.
+  assert.doesNotMatch(source, /let lookback = min\(24, nowIdx\)/);
+  assert.doesNotMatch(source, /let ratePerHour = \(cum\[nowIdx - 1\]/);
+});
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
