@@ -811,8 +811,8 @@ function buildMenubarData(daily, options = {}) {
   const weeklyCeiling = Math.max(1, ...rollingSums(dailySeries, 7, "tokens"));
   const primaryUsedPercent = rateLimits?.primary?.used_percent;
   const secondaryUsedPercent = rateLimits?.secondary?.used_percent;
-  const officialFiveHourPct = officialUsage?.fiveHour?.pct;
-  const officialWeeklyPct = officialUsage?.weekly?.pct;
+  const officialFiveHourPct = usedPctFromOfficial(officialUsage?.fiveHour);
+  const officialWeeklyPct = usedPctFromOfficial(officialUsage?.weekly);
   const primaryResetFresh =
     Number.isInteger(rateLimits?.primary?.resets_at) &&
     rateLimits.primary.resets_at > nowSec &&
@@ -890,11 +890,11 @@ function buildMenubarData(daily, options = {}) {
     ceiling: hasOfficialFiveHourUsage || hasPrimaryRateLimit ? 100 : localFallbackCeiling,
     pct: hasOfficialFiveHourUsage ? officialFiveHourFraction : hasPrimaryRateLimit ? primaryPct : localFallbackPct,
     usageDisplay: hasOfficialFiveHourUsage
-      ? `${Math.round(officialFiveHourPct)}% ${officialUsage.fiveHour.isRemaining ? "remaining" : "used"}`
+      ? `${Math.round(officialFiveHourPct)}% used`
       : hasPrimaryRateLimit
       ? `${Math.round(primaryPct * 100)}% used`
       : localFallbackPct != null
-        ? `${Math.round(localFallbackPct * 100)}% est.`
+        ? `${Math.round(localFallbackPct * 100)}% used (est.)`
         : `${compactNumber(displayDayUsage)} tok`,
     ceilingDisplay: hasOfficialFiveHourUsage || hasPrimaryRateLimit || localFallbackCeiling == null ? null : `${compactNumber(localFallbackCeiling)} tok est.`,
     detail: officialFiveHourResetDetected || officialWeeklyResetDetected
@@ -912,7 +912,7 @@ function buildMenubarData(daily, options = {}) {
             : `${displayDayPrompts} prompts`,
     startEpoch: effectiveWindowStart,
     endEpoch: projectedWindowEnd,
-    isRemaining: hasOfficialFiveHourUsage ? officialUsage.fiveHour.isRemaining : false,
+    isRemaining: false,
     resetDetected: officialFiveHourResetDetected || officialWeeklyResetDetected,
   } : null;
 
@@ -935,7 +935,7 @@ function buildMenubarData(daily, options = {}) {
       ceiling: hasOfficialWeeklyUsage || hasSecondaryRateLimit ? 100 : weeklyCeiling,
       pct: secondaryPct,
       usageDisplay: hasOfficialWeeklyUsage
-        ? `${Math.round(officialWeeklyPct)}% ${officialUsage.weekly.isRemaining ? "remaining" : "used"}`
+        ? `${Math.round(officialWeeklyPct)}% used`
         : hasSecondaryRateLimit
           ? `${Math.round(secondaryPct * 100)}% used`
           : `${compactNumber(weeklyUsage)} tok`,
@@ -948,7 +948,7 @@ function buildMenubarData(daily, options = {}) {
       endEpoch: Number.isInteger(officialUsage?.weekly?.resetEpoch)
         ? officialUsage.weekly.resetEpoch
         : Number.isInteger(rateLimits?.secondary?.resets_at) && rateLimits.secondary.resets_at > nowSec ? rateLimits.secondary.resets_at : null,
-      isRemaining: hasOfficialWeeklyUsage ? officialUsage.weekly.isRemaining : false,
+      isRemaining: false,
     },
     weeklyCycle: buildWeeklyCycle(todayDate, Number.isInteger(officialUsage?.weekly?.resetEpoch) ? officialUsage.weekly.resetEpoch : rateLimits?.secondary?.resets_at, nowSec * 1000),
     weeklySpark,

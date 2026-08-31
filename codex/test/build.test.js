@@ -350,7 +350,7 @@ test("estimates 5h percent from local recent thread activity", () => {
   assert.strictEqual(data.primary.usage, 200);
   assert.strictEqual(data.primary.ceiling, 400);
   assert.strictEqual(data.primary.pct, 0.5);
-  assert.strictEqual(data.primary.usageDisplay, "50% est.");
+  assert.strictEqual(data.primary.usageDisplay, "50% used (est.)");
   assert.strictEqual(data.primary.detail, "estimated from local 5h activity");
 });
 
@@ -372,7 +372,8 @@ test("keeps Codex 5h percentage output when only a projected window exists", () 
   });
 
   assert.strictEqual(data.primaryLabel, "5h used");
-  assert.strictEqual(data.primary.usageDisplay, "0% est.");
+  assert.strictEqual(data.primary.usageDisplay, "0% used (est.)");
+  assert.notStrictEqual(data.primary.usageDisplay, "0% est.");
   assert.strictEqual(data.primary.pct, 0);
   assert.strictEqual(data.primary.ceiling, 100);
   assert.strictEqual(data.primary.startEpoch, Math.floor(Date.parse("2026-07-14T17:00:00.000Z") / 1000));
@@ -462,10 +463,10 @@ test("calibrates estimated 5h percent from historical official samples", () => {
   assert.strictEqual(data.primary.usage, 500);
   assert.strictEqual(data.primary.ceiling, 1000);
   assert.strictEqual(data.primary.pct, 0.5);
-  assert.strictEqual(data.primary.usageDisplay, "50% est.");
+  assert.strictEqual(data.primary.usageDisplay, "50% used (est.)");
 });
 
-test("prefers official usage page 5h remaining over local estimates", () => {
+test("normalizes official usage page remaining values to used values", () => {
   const nowSec = Math.floor(Date.parse("2026-07-14T19:40:00.000Z") / 1000);
   const fiveHourReset = nowSec + 2 * 60 * 60;
   const weeklyReset = nowSec + 4 * 24 * 60 * 60;
@@ -481,15 +482,15 @@ test("prefers official usage page 5h remaining over local estimates", () => {
   });
 
   assert.strictEqual(data.primaryLabel, "5h used");
-  assert.strictEqual(data.primary.usageDisplay, "94% remaining");
-  assert.strictEqual(data.primary.pct, 0.94);
-  assert.strictEqual(data.primary.isRemaining, true);
+  assert.strictEqual(data.primary.usageDisplay, "6% used");
+  assert.strictEqual(data.primary.pct, 0.06);
+  assert.strictEqual(data.primary.isRemaining, false);
   assert.strictEqual(data.primary.startEpoch, fiveHourReset - 5 * 60 * 60);
   assert.strictEqual(data.primary.endEpoch, fiveHourReset);
   assert.strictEqual(data.secondaryLabel, "Week used");
-  assert.strictEqual(data.secondary.usageDisplay, "88% remaining");
-  assert.strictEqual(data.secondary.pct, 0.88);
-  assert.strictEqual(data.secondary.isRemaining, true);
+  assert.strictEqual(data.secondary.usageDisplay, "12% used");
+  assert.strictEqual(data.secondary.pct, 0.12);
+  assert.strictEqual(data.secondary.isRemaining, false);
   assert.strictEqual(data.secondary.endEpoch, weeklyReset);
 });
 
@@ -509,7 +510,7 @@ test("marks official 5h usage resets in the menubar metric", () => {
   });
 
   assert.strictEqual(data.primaryLabel, "5h used");
-  assert.strictEqual(data.primary.usageDisplay, "100% remaining");
+  assert.strictEqual(data.primary.usageDisplay, "0% used");
   assert.strictEqual(data.primary.detail, "usage reset detected");
   assert.strictEqual(data.primary.resetDetected, true);
   assert.strictEqual(data.primary.endEpoch, fiveHourReset);
@@ -562,7 +563,7 @@ test("uses official weekly reset as the local 5h estimate floor when official 5h
   });
 
   assert.strictEqual(data.primaryLabel, "5h used");
-  assert.strictEqual(data.primary.usageDisplay, "0% est.");
+  assert.strictEqual(data.primary.usageDisplay, "0% used (est.)");
   assert.strictEqual(data.primary.detail, "usage reset detected");
   assert.strictEqual(data.primary.resetDetected, true);
   assert.strictEqual(data.primary.startEpoch, nowSec);
@@ -611,7 +612,7 @@ test("caps estimated 5h percent below 100 when calibration is exceeded", () => {
 
   assert(Math.abs(data.primary.ceiling - (1200 / 0.95)) < 0.000001);
   assert.strictEqual(data.primary.pct, 0.95);
-  assert.strictEqual(data.primary.usageDisplay, "95% est.");
+  assert.strictEqual(data.primary.usageDisplay, "95% used (est.)");
 });
 
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);

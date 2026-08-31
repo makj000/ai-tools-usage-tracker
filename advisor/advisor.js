@@ -157,6 +157,26 @@ function usedFraction(metric) {
   return metric.isRemaining ? Math.max(0, 1 - metric.pct) : metric.pct;
 }
 
+function shouldSkipCalmProviders(providers) {
+  const activeWithUsage = providers.filter((p) => p.sessionActive && typeof p.windowUsedPct === 'number');
+  return activeWithUsage.length > 0 && activeWithUsage.every((p) => p.windowUsedPct < 0.60);
+}
+
+function applyVerdictGuards(verdict, context) {
+  if (!verdict || verdict.action !== 'notify') return verdict;
+  if (shouldSkipCalmProviders(context.providers || [])) {
+    return {
+      ...verdict,
+      action: 'skip',
+      notification_title: undefined,
+      notification_body: undefined,
+      urgency: 'info',
+      reasoning: 'All active providers are below 60% window usage; suppressing stale notification.',
+    };
+  }
+  return verdict;
+}
+
 function readProviderContext({ name, menubarPath, sessionDir, sessionMatch, readPrompts }) {
   const usage = readJson(menubarPath);
   if (!usage) return null;
@@ -262,13 +282,14 @@ function main() {
   const promptTemplate = fs.readFileSync(PROMPT_PATH, 'utf8');
   const fullPrompt = `${promptTemplate}\n\n## Current Data\n\n\`\`\`json\n${JSON.stringify(context, null, 2)}\n\`\`\`\n\nRespond with a single JSON object only — no markdown fences, no other text.`;
 
-  const verdict = runAgent(fullPrompt);
+  let verdict = runAgent(fullPrompt);
 
   if (!verdict) {
     log('no verdict — will retry next interval');
     writeState({ ...state, nextRunAt: now + DEFAULT_INTERVAL_MIN * 60 * 1000 });
     return;
   }
+  verdict = applyVerdictGuards(verdict, context);
 
   log('verdict:', JSON.stringify(verdict));
   appendHistory({ timestamp: new Date().toISOString(), verdict, context });
@@ -291,4 +312,12 @@ function main() {
   }
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  applyVerdictGuards,
+  shouldSkipCalmProviders,
+  usedFraction,
+};

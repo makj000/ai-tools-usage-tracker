@@ -22,9 +22,10 @@ displayed numbers, decide whether they agree, and — when allowed — auto-fix 
    mark that provider `needsLogin` and skip it (no fix).
 2. **Normalize used vs. remaining.** Both sides must be expressed as **percent USED** before
    comparing. The tracker's `usageDisplay` in EXPECTED_JSON tells you its convention: a string
-   ending in `used` is already %-used; one ending in `left`/`remaining` means the displayed
-   `pct` is %-remaining, so tracker %-used = `100 - pct`. (Codex typically shows `% left`;
-   Claude shows `% used`.) Do the same for the official figure based on how the page labels it.
+   labeled `used` is already %-used; one labeled `left`/`remaining` means the displayed
+   `pct` is %-remaining, so tracker %-used = `100 - pct`. Codex and Claude menu-bar
+   data should normally show `% used`. Do the same for the official figure based on how
+   the page labels it.
    Report `windowPct`/`weeklyPct` as %-USED for both `official` and `tracker`.
 3. **Compare.** For each metric compute `delta_pp = official_pct_used - tracker_pct_used`. A
    metric is **off** when `|delta_pp| > 5`.

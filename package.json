@@ -1,6 +1,6 @@
 {
   "name": "agentic-tool-usage-tracker",
-  "version": "3.74.0",
+  "version": "3.77.0",
   "description": "Track Claude Code, Codex, and Antigravity usage with local dashboards and a shared menubar app",
   "scripts": {
     "build": "npm run build:claude && npm run build:codex && npm run build:antigravity",
@@ -8,11 +8,12 @@
     "build:codex": "node codex/scripts/build.js",
     "build:antigravity": "node antigravity/scripts/build.js",
     "watch:claude": "node claude/scripts/build.js --watch",
-    "test": "npm run test:claude && npm run test:codex && npm run test:antigravity && npm run test:menubar",
+    "test": "npm run test:claude && npm run test:codex && npm run test:antigravity && npm run test:menubar && npm run test:advisor",
     "test:claude": "node claude/test/build.test.js && python3 claude/test/log_hook.test.py",
     "test:codex": "node codex/test/build.test.js",
     "test:antigravity": "node antigravity/test/build.test.js",
     "test:menubar": "node menubar/test/hover-layout.test.js",
+    "test:advisor": "node advisor/test/advisor.test.js",
     "menubar:build": "swift build -c release --package-path menubar",
     "menubar": "menubar/.build/release/ClaudeMenuBar",
     "menubar:restart": "launchctl kickstart -k gui/$(id -u)/com.ai-tools-usage-tracker.menubar",
