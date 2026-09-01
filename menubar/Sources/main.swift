@@ -131,6 +131,52 @@ struct AccuracyStatus: Codable {
     }
 }
 
+struct DebugStatus: Codable {
+    let checkedAt: String?
+    let agent: String?             // claude | codex
+    let status: String?            // fixed | needs_description | no_issue_found | error
+    let summary: String?
+    let filesChanged: [String]?
+    let testsPassed: Bool?
+    let notes: String?
+    let diffPath: String?
+
+    // Title for the always-visible "Debug Issue" action button when idle.
+    func actionTitle() -> String {
+        status == "needs_description" ? "Describe the bug…" : "Debug Issue"
+    }
+
+    // Compact one-line result, shown only once a check has actually run.
+    func resultTitle() -> String? {
+        guard let status else { return nil }
+        let icon: String
+        let word: String
+        switch status {
+        case "fixed":              icon = "✓"; word = "fixed"
+        case "no_issue_found":     icon = "✓"; word = "nothing found"
+        case "needs_description":  icon = "?"; word = "needs your description"
+        case "error":               icon = "⚠"; word = "check failed"
+        default:                    icon = "…"; word = status
+        }
+        var bits: [String] = []
+        if let agent { bits.append(agent) }
+        if let age = ageString() { bits.append(age) }
+        let suffix = bits.isEmpty ? "" : " (\(bits.joined(separator: ", ")))"
+        let label = summary?.isEmpty == false ? " — \(summary!)" : ""
+        return "Debug: \(icon) \(word)\(label)\(suffix)"
+    }
+
+    private func ageString() -> String? {
+        guard let checkedAt,
+              let date = ISO8601DateFormatter().date(from: checkedAt) else { return nil }
+        let secs = Date().timeIntervalSince(date)
+        if secs < 90 { return "just now" }
+        if secs < 3600 { return "\(Int(secs / 60))m ago" }
+        if secs < 86400 { return "\(Int(secs / 3600))h ago" }
+        return "\(Int(secs / 86400))d ago"
+    }
+}
+
 struct StatuslineRateLimitCache: Codable {
     let rateLimits: RateLimitsData?
 
@@ -1775,6 +1821,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         .appendingPathComponent(".codex/codex-accuracy.json")
     private static let accuracyScriptURL = repoRootURL.appendingPathComponent("accuracy/run_inspect.sh")
     private var accuracyInFlight = false
+    private static let debugScriptURL = repoRootURL.appendingPathComponent("debug/run_debug.sh")
+    private static let debugStatusURL = repoRootURL.appendingPathComponent("debug/status.json")
+    private var debugInFlight = false
+    private var lastDebugStatus: DebugStatus?
     private static let nodePathCandidates = [
         "/opt/homebrew/bin/node",
         "/usr/local/bin/node",
@@ -1922,7 +1972,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshCodexMenubarData()
     }
 
+    private func refreshDebugStatus() {
+        guard let data = try? Data(contentsOf: Self.debugStatusURL),
+              let status = try? JSONDecoder().decode(DebugStatus.self, from: data) else {
+            lastDebugStatus = nil
+            return
+        }
+        lastDebugStatus = status
+    }
+
     private func refreshFromDataFiles() {
+        refreshDebugStatus()
         controllers.forEach { $0.refresh() }
         barView.providers = controllers.map { $0.barState() }
         if !hasActiveModelAlert() {
@@ -1981,6 +2041,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tint: hoverRefreshInFlight ? .secondaryLabelColor : nil
         ) { [weak self] in self?.runHoverRefreshNow() })
         rows.append(.button(title: "Restart", tint: nil) { [weak self] in self?.runHoverRestartApp() })
+        rows.append(.separator)
+        if let resultTitle = lastDebugStatus?.resultTitle() {
+            let tint: NSColor? = switch lastDebugStatus?.status {
+            case "fixed", "no_issue_found": .systemGreen
+            case "needs_description": .systemOrange
+            case "error": .systemRed
+            default: nil
+            }
+            rows.append(.button(title: resultTitle, tint: tint) { [weak self] in self?.debugResultTapped() })
+        }
+        let debugActionTitle = debugInFlight
+            ? "Investigating…"
+            : (lastDebugStatus?.actionTitle() ?? "Debug Issue")
+        rows.append(.button(
+            title: debugActionTitle,
+            tint: debugInFlight ? .secondaryLabelColor : nil
+        ) { [weak self] in self?.debugActionTapped() })
         rows.append(.slider(label: "Width", value: Double(barItemWidth), minValue: 10, maxValue: 120) { [weak self] newWidth in
             self?.applyBarWidth(newWidth)
         })
@@ -2152,6 +2229,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { [weak self] in
                 self?.accuracyInFlight = false
                 self?.refreshFromDataFiles()
+            }
+        }
+    }
+
+    // MARK: - Debug Issue
+
+    func debugActionTapped() {
+        guard !debugInFlight else { return }
+        if lastDebugStatus?.status == "needs_description" {
+            promptForBugDescription()
+        } else {
+            runDebugCheck(description: nil)
+        }
+    }
+
+    func debugResultTapped() {
+        guard let path = lastDebugStatus?.diffPath, !path.isEmpty else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    private func promptForBugDescription() {
+        let alert = NSAlert()
+        alert.messageText = "What's broken?"
+        alert.informativeText = "A quick automated pass couldn't tell what's wrong. Describe what you're seeing and it'll try again."
+        alert.addButton(withTitle: "Debug")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.placeholderString = "e.g. the weekly bar shows 0% but I used credits today"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        guard response == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        runDebugCheck(description: text.isEmpty ? nil : text)
+    }
+
+    private func runDebugCheck(description: String?) {
+        guard !debugInFlight else { return }
+        guard FileManager.default.fileExists(atPath: Self.debugScriptURL.path) else { return }
+        debugInFlight = true
+        refreshFromDataFiles() // repaints the hover row immediately with "Investigating…"
+        buildQueue.async { [weak self] in
+            guard let self else { return }
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            var arguments = [Self.debugScriptURL.path]
+            if let description { arguments += ["--description", description] }
+            task.arguments = arguments
+            task.currentDirectoryURL = Self.repoRootURL
+            if let devnull = FileHandle(forWritingAtPath: "/dev/null") {
+                task.standardOutput = devnull
+                task.standardError = devnull
+            }
+            do { try task.run(); task.waitUntilExit() } catch {}
+            DispatchQueue.main.async { [weak self] in
+                self?.debugInFlight = false
+                self?.refreshFromDataFiles()
+                if let status = self?.lastDebugStatus, let title = status.resultTitle() {
+                    self?.deliverNotification(title: "Claude Tracker", body: title)
+                }
             }
         }
     }

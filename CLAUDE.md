@@ -146,6 +146,16 @@ Codex 菜单栏的 5 小时用量必须优先显示百分比，并且和 Claude 
 - **Menu bar surface** (`menubar/Sources/main.swift`): `AccuracyStatus` decodes `*-accuracy.json`; each provider shows an `Accuracy: ✓/⚠/🔑 …` item + a "Run accuracy check now" action that shells `run_inspect.sh --force`.
 - **Gitignored**: `accuracy/{node_modules,snapshots,state.json,history.jsonl,.browser-profile}`.
 
+### Debug Assistant (`debug/`)
+
+On-demand bug fixing from the menu bar's hover popover — no terminal needed. Click "Debug Issue"; it tries to find and fix the problem itself first, and only asks you to describe it if it can't tell what's wrong.
+
+- `inspect.js` — orchestrator: picks whichever CLI (`claude` or `codex`) has more headroom left in its current 5-hour window (read from `~/.claude/claude-tracker-menubar.json` / `~/.codex/codex-tracker-menubar.json`, via `pickAgent()` in `lib/paths.js`), builds a prompt from recent `claude/data/events.jsonl`, `accuracy/history.jsonl`, `git status`, and both providers' menu-bar JSON, invokes the picked agent scoped to this repo, and writes the verdict to `status.json`. Flags: `--description "..."`, `--mock-agent <verdict.json>` (test hook).
+- `prompt.md` — agent instructions: investigate first without a description (must say `needs_description` rather than guess), fix minimally and scoped, verify with the relevant test suite, revert on failure, leave successful fixes **uncommitted** for the user to review, emit a strict JSON verdict.
+- **Agent invocation is scoped, not `--dangerously-skip-permissions`**: `claude` gets an explicit `--allowedTools` allowlist (read/edit/write + `node`/`npm test`/`swift build`/`git diff`/`git status`/`git checkout`); `codex` runs `-s workspace-write` with `--output-last-message` for structured output.
+- **Menu bar surface** (`menubar/Sources/main.swift`): hover popover shows a result row (`DebugStatus.resultTitle()`, click opens `last-diff.txt`) plus a "Debug Issue" / "Investigating…" / "Describe the bug…" action button (`debugActionTapped`); `needs_description` pops an `NSAlert` text field and re-runs with `--description`.
+- **Gitignored**: `debug/{status.json,history.jsonl,last-diff.txt,.codex-last-message.txt}`.
+
 ### History Enrichment (server-side)
 
 - `enrichHistory()` matches `history.jsonl` entries to transcript prompt buckets by `(sessionId, textPrefix)`
