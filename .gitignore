@@ -9,6 +9,7 @@ codex/data/data.js
 codex/data/events.jsonl
 codex/data/events-*.jsonl
 antigravity/data/
+deepseek/data/
 .env
 .claude/settings.local.json
 .build-cache/

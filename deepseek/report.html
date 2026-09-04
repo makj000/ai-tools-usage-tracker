@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="cache-control" content="no-cache, no-store, must-revalidate">
+<title>DeepSeek Tracker</title>
+<style>
+  :root {
+    --ink: #101a33;
+    --muted: #5d6b8a;
+    --paper: #eef2fb;
+    --panel: rgba(255, 255, 255, 0.82);
+    --line: rgba(16, 26, 51, 0.16);
+    --blue: #4d6bfe;
+    --deep: #2e46c9;
+    --orange: #c45d24;
+    --red: #c0392b;
+    --shadow: 0 18px 50px rgba(24, 34, 68, 0.10);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ink);
+    font: 14px/1.45 "Avenir Next", "Gill Sans", sans-serif;
+    background:
+      radial-gradient(circle at 12% 5%, rgba(77,107,254,.22), transparent 28%),
+      radial-gradient(circle at 88% 0%, rgba(46,70,201,.14), transparent 26%),
+      linear-gradient(145deg, #f6f8ff, #e4e9f7);
+  }
+  header { padding: 30px 30px 20px; display: flex; justify-content: space-between; align-items: end; gap: 18px; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: -.04em; }
+  .subtitle, .muted { color: var(--muted); }
+  .page { padding: 0 30px 30px; display: grid; grid-template-columns: 240px 1fr; gap: 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); backdrop-filter: blur(12px); }
+  .sidebar { padding: 18px; align-self: start; position: sticky; top: 20px; }
+  .content { display: grid; gap: 20px; }
+  .section { padding: 20px; }
+  h2 { margin: 0 0 14px; font-size: 12px; text-transform: uppercase; letter-spacing: .16em; color: var(--muted); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; }
+  .stat, .item { padding: 14px; border: 1px solid var(--line); border-radius: 15px; background: rgba(255,255,255,.64); }
+  .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+  .value { margin-top: 6px; font-size: 25px; font-weight: 700; color: var(--blue); }
+  .list { display: grid; gap: 10px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .name { font-weight: 700; color: var(--deep); overflow: hidden; text-overflow: ellipsis; }
+  .prompt { margin-top: 7px; white-space: pre-wrap; word-break: break-word; }
+  .meta { margin-top: 6px; color: var(--muted); font-size: 12px; }
+  .chart { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 8px; align-items: end; }
+  .bar-wrap { height: 120px; display: flex; align-items: end; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: rgba(77,107,254,.06); }
+  .bar { width: 100%; background: linear-gradient(180deg, var(--blue), var(--deep)); }
+  .bar-label { margin-top: 5px; text-align: center; color: var(--muted); font-size: 11px; }
+  .balance { border-left: 5px solid var(--blue); }
+  .balance.error { border-left-color: var(--red); }
+  @media (max-width: 900px) {
+    .page { grid-template-columns: 1fr; }
+    .sidebar { position: static; }
+    header { align-items: start; flex-direction: column; }
+  }
+</style>
+<script>document.write('<scr' + 'ipt src="data/data.js?t=' + Date.now() + '"></scr' + 'ipt>');</script>
+</head>
+<body>
+<header>
+  <div>
+    <h1>DeepSeek Tracker</h1>
+    <div class="subtitle">Local usage from <code>~/.deepcode</code> sessions · live balance from <code>api.deepseek.com</code></div>
+  </div>
+  <div class="muted" id="generatedAt">Waiting for data...</div>
+</header>
+<div class="page">
+  <aside class="panel sidebar">
+    <h2>Top Projects</h2>
+    <div id="projects" class="list"></div>
+  </aside>
+  <main class="content">
+    <section class="panel section"><h2>Credit Balance</h2><div id="balance"></div></section>
+    <section class="panel section"><h2>Overview</h2><div id="stats" class="stats"></div></section>
+    <section class="panel section"><h2>Daily Tokens</h2><div id="chart" class="chart"></div></section>
+    <section class="panel section"><h2>Models</h2><div id="models" class="list"></div></section>
+    <section class="panel section"><h2>Recent Sessions</h2><div id="sessions" class="list"></div></section>
+  </main>
+</div>
+<script>
+function number(value) { return new Intl.NumberFormat('en-US').format(value || 0); }
+function compact(value) {
+  const n = Number(value) || 0;
+  if (n >= 1000000000) return `${(n / 1000000000).toFixed(2)}B`;
+  if (n >= 1000000) return `${(n / 1000000).toFixed(2)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
+  return String(n);
+}
+function date(value) { return new Date(value).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+function render() {
+  const data = window.TRACKER_DATA;
+  if (!data) { document.body.innerHTML = '<div class="muted">Run <code>npm run build:deepseek</code>.</div>'; return; }
+  document.getElementById('generatedAt').textContent = `Generated ${date(data.generatedAt)}`;
+
+  const credit = data.credit || {};
+  const balances = credit.balances || [];
+  document.getElementById('balance').innerHTML = balances.length
+    ? balances.map((balance) => `<div class="item balance"><div class="row"><div class="name">${escapeHtml(balance.currency)}</div><strong>${escapeHtml(balance.totalBalance)}</strong></div><div class="meta">Topped up ${escapeHtml(balance.toppedUpBalance)} · Granted ${escapeHtml(balance.grantedBalance)}</div></div>`).join('')
+    : `<div class="item balance error"><div class="name">Balance unavailable</div><div class="meta">${escapeHtml(credit.error || 'No balance data yet')}</div></div>`;
+
+  const overview = data.overview;
+  const stats = [
+    ['Sessions', overview.sessionCount],
+    ['Prompts', overview.promptCount],
+    ['Total Tokens', compact(overview.totalTokens)],
+    ['Input Tokens', compact(overview.inputTokens)],
+    ['Output Tokens', compact(overview.outputTokens)],
+    ['Cached Tokens', compact(overview.cachedTokens)],
+    ['Requests', overview.requestCount],
+    ['Projects', overview.projectCount],
+    ['Active Days', overview.activeDays],
+  ];
+  document.getElementById('stats').innerHTML = stats.map(([label, value]) => `<div class="stat"><div class="label">${label}</div><div class="value">${typeof value === 'number' ? number(value) : value}</div></div>`).join('');
+
+  const points = data.daily.slice(-21);
+  const max = Math.max(...points.map((point) => point.tokens), 1);
+  document.getElementById('chart').innerHTML = points.map((point) => `<div title="${point.date}: ${number(point.tokens)} tokens · ${point.sessions} sessions"><div class="bar-wrap"><div class="bar" style="height:${Math.max(point.tokens / max * 100, 5)}%"></div></div><div class="bar-label">${point.date.slice(5)}</div></div>`).join('');
+
+  document.getElementById('projects').innerHTML = data.projects.slice(0, 12).map((project) => `<div class="item"><div class="row"><div class="name">${escapeHtml(project.shortProject)}</div><strong>${compact(project.tokens)}</strong></div><div class="meta">${project.sessions} sessions · ${number(project.inputTokens)} in / ${number(project.outputTokens)} out</div></div>`).join('');
+
+  document.getElementById('models').innerHTML = data.models.map((model) => `<div class="item"><div class="row"><div class="name">${escapeHtml(model.model)}</div><strong>${compact(model.tokens)}</strong></div><div class="meta">${model.sessions} sessions · ${compact(model.inputTokens)} in / ${compact(model.outputTokens)} out · ${compact(model.cachedTokens)} cached</div></div>`).join('');
+
+  document.getElementById('sessions').innerHTML = data.sessions.slice(0, 30).map((session) => `<div class="item"><div class="row"><div class="name">${escapeHtml(session.summary || session.id)}</div><strong>${compact(session.tokens)}</strong></div><div class="meta">${escapeHtml(session.shortProject)} · ${escapeHtml(session.model)} · ${date(session.createTime)} · ${escapeHtml(session.status)}</div></div>`).join('');
+}
+render();
+</script>
+</body>
+</html>

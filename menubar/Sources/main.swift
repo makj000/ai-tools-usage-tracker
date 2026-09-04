@@ -1084,6 +1084,7 @@ enum HoverRow {
     // rendered side by side so those rows fill the space the chart doesn't
     // use on its left, instead of leaving it blank.
     case weeklySparkWithSide(WeeklySparkModel, [HoverRow])
+    case deepseekSparkWithSide(DeepSeekSparkModel, [HoverRow])
     case separator
 }
 
@@ -1728,11 +1729,35 @@ final class UsageHoverViewController: NSViewController {
                         sideStack.addArrangedSubview(HoverTextLineView(text: text, tint: tint))
                     case .button(let title, let tint, let action):
                         sideStack.addArrangedSubview(HoverButtonLineView(title: title, tint: tint, action: action))
+                    case .metric(let row):
+                        sideStack.addArrangedSubview(HoverMetricLineView(row: row))
                     default:
-                        break // sideRows only ever contains .text/.button (built from appendMenuItem)
+                        break // sideRows only ever contains .text/.button/.metric
                     }
                 }
                 let rowStack = NSStackView(views: [sideStack, WeeklySparkView(model: model)])
+                rowStack.orientation = .horizontal
+                rowStack.alignment = .top
+                rowStack.spacing = 24
+                stack.addArrangedSubview(rowStack)
+            case .deepseekSparkWithSide(let model, let sideRows):
+                let sideStack = NSStackView()
+                sideStack.orientation = .vertical
+                sideStack.alignment = .leading
+                sideStack.spacing = 6
+                for sideRow in sideRows {
+                    switch sideRow {
+                    case .text(let text, let tint):
+                        sideStack.addArrangedSubview(HoverTextLineView(text: text, tint: tint))
+                    case .button(let title, let tint, let action):
+                        sideStack.addArrangedSubview(HoverButtonLineView(title: title, tint: tint, action: action))
+                    case .metric(let row):
+                        sideStack.addArrangedSubview(HoverMetricLineView(row: row))
+                    default:
+                        break
+                    }
+                }
+                let rowStack = NSStackView(views: [sideStack, DeepSeekSparkView(model: model)])
                 rowStack.orientation = .horizontal
                 rowStack.alignment = .top
                 rowStack.spacing = 24
@@ -1786,6 +1811,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let buildQueue = DispatchQueue(label: "agentic-tool-usage-tracker.menubar-build")
     private var claudeBuildInFlight = false
     private var codexBuildInFlight = false
+    private var deepseekBuildInFlight = false
+    private var deepseekController: DeepSeekBalanceController?
     // Drives the hover panel's "Refresh" row label/tint. Separate from
     // claudeBuildInFlight/codexBuildInFlight because those only flip true
     // once a background build actually starts — a click needs to read back
@@ -1819,6 +1846,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         .appendingPathComponent(".claude/claude-accuracy.json")
     private static let codexAccuracyURL = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent(".codex/codex-accuracy.json")
+    private static let deepseekDataURL = URL(fileURLWithPath: NSHomeDirectory())
+        .appendingPathComponent(".deepseek/deepseek-tracker-menubar.json")
+    private static let deepseekBuildScriptURL = repoRootURL.appendingPathComponent("deepseek/scripts/build.js")
     private static let accuracyScriptURL = repoRootURL.appendingPathComponent("accuracy/run_inspect.sh")
     private var accuracyInFlight = false
     private static let debugScriptURL = repoRootURL.appendingPathComponent("debug/run_debug.sh")
@@ -1866,6 +1896,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         ]
 
+        deepseekController = DeepSeekBalanceController(dataURL: Self.deepseekDataURL)
+
         buildMenu()
         refreshAll()
         refreshTimer?.invalidate()
@@ -1904,6 +1936,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for controller in controllers {
             controller.install(into: menu, target: self)
         }
+        deepseekController?.install(into: menu, target: self)
 
         let versionItem = NSMenuItem(title: "Version: \(AppVersion.current)", action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
@@ -1970,6 +2003,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshFromDataFiles()
         refreshClaudeMenubarData()
         refreshCodexMenubarData()
+        refreshDeepseekMenubarData()
     }
 
     private func refreshDebugStatus() {
@@ -1984,6 +2018,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshFromDataFiles() {
         refreshDebugStatus()
         controllers.forEach { $0.refresh() }
+        deepseekController?.refresh()
         barView.providers = controllers.map { $0.barState() }
         if !hasActiveModelAlert() {
             barView.alertFlashOn = true
@@ -2032,6 +2067,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if group.isEmpty { continue }
             if !rows.isEmpty { rows.append(.separator) }
             rows.append(contentsOf: group)
+        }
+        if let deepseekController {
+            let group = deepseekController.hoverMenuRows()
+            if !group.isEmpty {
+                if !rows.isEmpty { rows.append(.separator) }
+                rows.append(contentsOf: group)
+            }
         }
         if !rows.isEmpty { rows.append(.separator) }
         rows.append(.text("Version: \(AppVersion.current)", nil))
@@ -2122,8 +2164,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func refreshDeepseekMenubarData() {
+        guard !deepseekBuildInFlight else { return }
+        guard FileManager.default.fileExists(atPath: Self.deepseekBuildScriptURL.path) else { return }
+        deepseekBuildInFlight = true
+        buildQueue.async { [weak self] in
+            self?.runMenubarBuild(scriptURL: Self.deepseekBuildScriptURL)
+            DispatchQueue.main.async { [weak self] in
+                self?.deepseekBuildInFlight = false
+                self?.clearHoverRefreshFlagIfIdle()
+                self?.refreshFromDataFiles()
+            }
+        }
+    }
+
     private func clearHoverRefreshFlagIfIdle() {
-        guard !claudeBuildInFlight, !codexBuildInFlight else { return }
+        guard !claudeBuildInFlight, !codexBuildInFlight, !deepseekBuildInFlight else { return }
         hoverRefreshResetWorkItem?.cancel()
         hoverRefreshResetWorkItem = nil
         hoverRefreshInFlight = false
@@ -2205,6 +2261,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.openUsageCredits()
     }
 
+    @objc func openDeepSeekUsageFromMenuItem(_ sender: NSMenuItem) {
+        guard let controller = sender.representedObject as? DeepSeekBalanceController else { return }
+        controller.openUsagePage()
+    }
+
     @objc func runAccuracyCheckFromMenuItem(_ sender: NSMenuItem) {
         guard let controller = sender.representedObject as? ProviderStatusController else { return }
         runAccuracyCheck(for: controller)
@@ -2245,14 +2306,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func debugResultTapped() {
-        guard let path = lastDebugStatus?.diffPath, !path.isEmpty else { return }
-        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        guard let status = lastDebugStatus else { return }
+        if status.status == "no_issue_found" {
+            promptNoIssueFound(status)
+            return
+        }
+        guard let path = status.diffPath, !path.isEmpty else { return }
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            showDebugOpenFailure("The debug diff file no longer exists.")
+            return
+        }
+        if !NSWorkspace.shared.open(url) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
     }
 
-    private func promptForBugDescription() {
+    private func showDebugOpenFailure(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "What's broken?"
-        alert.informativeText = "A quick automated pass couldn't tell what's wrong. Describe what you're seeing and it'll try again."
+        alert.messageText = "Couldn't open debug result"
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    private func promptNoIssueFound(_ status: DebugStatus) {
+        let found = status.summary ?? "The automated check investigated and didn't find anything wrong."
+        promptForBugDescription(
+            title: "No issue found",
+            message: "\(found) If you're still seeing something off, describe it and it'll try again."
+        )
+    }
+
+    private func promptForBugDescription(
+        title: String = "What's broken?",
+        message: String = "A quick automated pass couldn't tell what's wrong. Describe what you're seeing and it'll try again."
+    ) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
         alert.addButton(withTitle: "Debug")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
@@ -2287,8 +2380,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { [weak self] in
                 self?.debugInFlight = false
                 self?.refreshFromDataFiles()
-                if let status = self?.lastDebugStatus, let title = status.resultTitle() {
+                guard let status = self?.lastDebugStatus else { return }
+                if let title = status.resultTitle() {
                     self?.deliverNotification(title: "Claude Tracker", body: title)
+                }
+                if status.status == "no_issue_found" {
+                    self?.promptNoIssueFound(status)
                 }
             }
         }
