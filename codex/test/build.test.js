@@ -13,7 +13,11 @@ const {
   detectOfficialFiveHourReset,
   detectOfficialWeeklyReset,
   groupPromptsBySession,
+  MENUBAR_LOOKBACK_DAYS,
   readChatGPTDesktopActivity,
+  SQLITE_MAX_BUFFER,
+  THREAD_TITLE_MAX_CHARS,
+  threadSelectSql,
   shortProjectName,
 } = require("../scripts/build.js");
 
@@ -146,6 +150,20 @@ test("ignores stale expensive Codex threads", () => {
 });
 
 console.log("\nreadChatGPTDesktopActivity");
+
+test("allows sqlite output larger than Node's default exec buffer", () => {
+  assert(SQLITE_MAX_BUFFER >= 16 * 1024 * 1024);
+});
+
+test("caps thread titles in the sqlite query", () => {
+  assert.match(threadSelectSql(), new RegExp(`substr\\(coalesce\\(title, ''\\), 1, ${THREAD_TITLE_MAX_CHARS}\\) as title`));
+});
+
+test("filters menu-bar sqlite query to recent threads", () => {
+  const sql = threadSelectSql({ sinceSec: 12345 });
+  assert.match(sql, /where archived = 0 and updated_at >= 12345/);
+  assert.strictEqual(MENUBAR_LOOKBACK_DAYS, 14);
+});
 
 test("summarizes desktop conversation blobs by workspace and day", () => {
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "chatgpt-desktop-"));

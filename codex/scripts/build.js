@@ -17,6 +17,7 @@ const TIME_ZONE = "America/Los_Angeles";
 const DAILY_CEILING_DAYS = 14;
 const WEEKLY_SERIES_DAYS = 56;
 const WEEKLY_CYCLE_DAYS = 7;
+const MENUBAR_LOOKBACK_DAYS = DAILY_CEILING_DAYS;
 const FIVE_HOUR_WINDOW_SEC = 5 * 3600;
 const RATE_LIMIT_CLOCK_SKEW_SEC = 5 * 60;
 const OFFICIAL_USAGE_MAX_AGE_SEC = 2 * 3600;
@@ -24,6 +25,8 @@ const CODEX_SESSIONS_DIR = path.join(os.homedir(), ".codex", "sessions");
 const MENUBAR_ONLY_FLAG = "--menubar-only";
 const EXPENSIVE_MODEL_RE = /\b(opus|allpost)\b/i;
 const MODEL_ALERT_RECENT_SEC = 2 * 3600;
+const SQLITE_MAX_BUFFER = 64 * 1024 * 1024;
+const THREAD_TITLE_MAX_CHARS = 240;
 
 function readJsonl(filePath) {
   if (!fs.existsSync(filePath)) return [];
@@ -42,9 +45,25 @@ function readJsonl(filePath) {
 
 function execSql(dbPath, sql) {
   if (!fs.existsSync(dbPath)) return [];
-  const output = execFileSync("sqlite3", ["-json", dbPath, sql], { encoding: "utf8" }).trim();
+  const output = execFileSync("sqlite3", ["-json", dbPath, sql], { encoding: "utf8", maxBuffer: SQLITE_MAX_BUFFER }).trim();
   if (!output) return [];
   return JSON.parse(output);
+}
+
+function threadSelectSql(options = {}) {
+  const sinceSec = Number.isInteger(options.sinceSec) ? options.sinceSec : null;
+  const where = sinceSec == null
+    ? "where archived = 0"
+    : `where archived = 0 and updated_at >= ${sinceSec}`;
+  return [
+    "select",
+    "id,",
+    `substr(coalesce(title, ''), 1, ${THREAD_TITLE_MAX_CHARS}) as title,`,
+    "cwd, model, reasoning_effort, tokens_used, created_at, updated_at, rollout_path",
+    "from threads",
+    where,
+    "order by updated_at desc",
+  ].join(" ");
 }
 
 function formatProjectLabel(cwd, homeDir) {
@@ -973,7 +992,7 @@ function loadTrackerData() {
   const homeDir = os.homedir();
   const rawThreads = execSql(
     STATE_DB,
-    "select id, title, cwd, model, reasoning_effort, tokens_used, created_at, updated_at, rollout_path from threads where archived = 0 order by updated_at desc"
+    threadSelectSql()
   );
   const history = readJsonl(HISTORY_PATH);
   const promptMap = groupPromptsBySession(history);
@@ -1001,9 +1020,21 @@ function loadTrackerData() {
   return { data, daily, history, threads };
 }
 
+function loadMenubarTrackerData(options = {}) {
+  const homeDir = os.homedir();
+  const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
+  const cutoffSec = nowSec - MENUBAR_LOOKBACK_DAYS * 24 * 60 * 60;
+  const rawThreads = execSql(STATE_DB, threadSelectSql({ sinceSec: cutoffSec }));
+  const history = readJsonl(HISTORY_PATH).filter((entry) => !entry?.ts || entry.ts >= cutoffSec);
+  const promptMap = groupPromptsBySession(history);
+  const threads = buildThreads(rawThreads, promptMap, homeDir);
+  const daily = buildDailyActivity(threads, history);
+  return { daily, history, threads };
+}
+
 function main(argv = process.argv.slice(2)) {
   const menubarOnly = argv.includes(MENUBAR_ONLY_FLAG);
-  const { data, daily, history, threads } = loadTrackerData();
+  const { data, daily, history, threads } = menubarOnly ? loadMenubarTrackerData() : loadTrackerData();
   if (!menubarOnly) writeDataFile(data);
   writeMenubarJson(buildMenubarData(daily, { threads }));
   const target = menubarOnly ? MENUBAR_JSON_PATH : OUTPUT;
@@ -1027,7 +1058,12 @@ module.exports = {
   formatProjectLabel,
   groupPromptsBySession,
   laDate,
+  loadMenubarTrackerData,
   loadTrackerData,
+  MENUBAR_LOOKBACK_DAYS,
   readChatGPTDesktopActivity,
+  SQLITE_MAX_BUFFER,
+  THREAD_TITLE_MAX_CHARS,
+  threadSelectSql,
   shortProjectName,
 };
