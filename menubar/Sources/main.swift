@@ -1125,14 +1125,14 @@ final class HoverMetricLineView: NSView {
     init(row: HoverMetricRow) {
         super.init(frame: NSRect(x: 0, y: 0, width: 336, height: 20))
 
-        let label = NSTextField(labelWithString: row.label)
+        let label = makeSelectableLabel(row.label)
         label.font = Self.font
         label.textColor = row.tint ?? .labelColor
         label.lineBreakMode = .byTruncatingTail
         label.frame = NSRect(x: 0, y: 1, width: 132, height: 18)
         addSubview(label)
 
-        let value = NSTextField(labelWithString: row.value)
+        let value = makeSelectableLabel(row.value)
         value.font = Self.font
         value.textColor = row.tint ?? .labelColor
         value.alignment = .right
@@ -1140,7 +1140,7 @@ final class HoverMetricLineView: NSView {
         value.frame = NSRect(x: 138, y: 1, width: 70, height: 18)
         addSubview(value)
 
-        let suffix = NSTextField(labelWithString: row.suffix)
+        let suffix = makeSelectableLabel(row.suffix)
         suffix.font = Self.font
         suffix.textColor = row.tint ?? .labelColor
         suffix.lineBreakMode = .byTruncatingTail
@@ -1172,7 +1172,7 @@ final class HoverTextLineView: NSView {
             addSubview(stripe)
         }
 
-        let label = NSTextField(labelWithString: text)
+        let label = makeSelectableLabel(text)
         label.font = isHeader ? Self.headerFont : Self.normalFont
         label.textColor = isHeader ? (tint ?? .labelColor) : (tint ?? .secondaryLabelColor)
         label.lineBreakMode = .byTruncatingTail
@@ -1187,6 +1187,16 @@ final class HoverTextLineView: NSView {
     override var intrinsicContentSize: NSSize {
         NSSize(width: 420, height: 20)
     }
+}
+
+private func makeSelectableLabel(_ text: String) -> NSTextField {
+    let label = NSTextField(string: text)
+    label.isEditable = false
+    label.isSelectable = true
+    label.isBordered = false
+    label.drawsBackground = false
+    label.focusRingType = .none
+    return label
 }
 
 final class HoverSliderLineView: NSView {
@@ -1285,10 +1295,13 @@ final class WeeklySparkView: NSView {
     static let totalHeight: CGFloat = 156
 
     private let model: WeeklySparkModel
+    private let headlineLabel = makeSelectableLabel("")
+    private let subLabel = makeSelectableLabel("")
 
     init(model: WeeklySparkModel) {
         self.model = model
         super.init(frame: NSRect(x: 0, y: 0, width: Self.contentWidth, height: Self.totalHeight))
+        installCaptionLabels()
     }
 
     required init?(coder: NSCoder) {
@@ -1303,6 +1316,125 @@ final class WeeklySparkView: NSView {
     // size this row far too short, overlapping the rows that followed it.
     override var intrinsicContentSize: NSSize {
         NSSize(width: Self.contentWidth, height: Self.totalHeight)
+    }
+
+    private struct CaptionText {
+        let headline: String
+        let headlineColor: NSColor
+        let sub: String
+    }
+
+    private func installCaptionLabels() {
+        let caption = makeCaptionText()
+
+        headlineLabel.stringValue = caption.headline
+        headlineLabel.font = .boldSystemFont(ofSize: 12)
+        headlineLabel.textColor = caption.headlineColor
+        headlineLabel.lineBreakMode = .byTruncatingTail
+        headlineLabel.frame = NSRect(x: 0, y: 86, width: Self.contentWidth, height: 22)
+        addSubview(headlineLabel)
+
+        subLabel.stringValue = caption.sub
+        subLabel.font = .systemFont(ofSize: 9.5)
+        subLabel.textColor = .secondaryLabelColor
+        subLabel.lineBreakMode = .byTruncatingTail
+        subLabel.frame = NSRect(x: 0, y: 108, width: Self.contentWidth, height: 28)
+        addSubview(subLabel)
+    }
+
+    private func makeCaptionText() -> CaptionText {
+        let maxedColor = NSColor(calibratedRed: 0.878, green: 0.365, blue: 0.290, alpha: 1)
+        let resetColor = NSColor(calibratedRed: 0.290, green: 0.616, blue: 1.0, alpha: 1)
+        let flat = model.hourly.map { max(0, $0.cost) }
+        let nowIdx = flat.count
+        guard nowIdx > 0 else {
+            return CaptionText(
+                headline: "No usage recorded yet this week",
+                headlineColor: .secondaryLabelColor,
+                sub: ""
+            )
+        }
+
+        let totalWeekHours = max((model.windowEndEpoch - model.windowStartEpoch) / 3600.0, 1)
+        func hourOffset(_ epoch: Double) -> CGFloat { CGFloat((epoch - model.windowStartEpoch) / 3600.0) }
+        var laCalendar = Calendar(identifier: .gregorian)
+        laCalendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        let observedTotal = flat.reduce(0, +)
+        let nowHourOffset = min(CGFloat(totalWeekHours), hourOffset(model.nowEpoch))
+        let hoursToReset = max(0, CGFloat(totalWeekHours) - nowHourOffset)
+
+        let nightStartHour = 0
+        let nightEndHour = 8
+        func isNightHour(_ epoch: Double) -> Bool {
+            let hod = laCalendar.component(.hour, from: Date(timeIntervalSince1970: epoch))
+            return hod >= nightStartHour && hod < nightEndHour
+        }
+
+        var cum = [CGFloat](repeating: 0, count: nowIdx)
+        if observedTotal > 0 {
+            var running: Double = 0
+            for i in 0..<nowIdx {
+                running += flat[i]
+                cum[i] = CGFloat(running / observedTotal * model.currentPct)
+            }
+        }
+
+        var daytimeSum = 0.0
+        var daytimeCount = 0
+        for i in 0..<nowIdx where !isNightHour(model.hourly[i].epoch) {
+            daytimeSum += flat[i]
+            daytimeCount += 1
+        }
+        let overallAvgRate = observedTotal / Double(nowIdx)
+        let daytimeRate = daytimeCount > 0 ? daytimeSum / Double(daytimeCount) : overallAvgRate
+        let pctScale = observedTotal > 0 ? model.currentPct / observedTotal : 0
+
+        var hoursToExhaustion: CGFloat = .infinity
+        if pctScale > 0 {
+            let remainingCapacity = Double(max(0, 1 - cum[nowIdx - 1]))
+            var consumed = 0.0
+            var step = 0
+            let maxSteps = Int(ceil(totalWeekHours - Double(nowHourOffset))) + 1
+            while consumed < remainingCapacity, step < maxSteps {
+                let stepEpoch = model.nowEpoch + Double(step) * 3600
+                let stepRate = isNightHour(stepEpoch) ? 0 : daytimeRate * pctScale
+                if stepRate > 0, consumed + stepRate >= remainingCapacity {
+                    let frac = (remainingCapacity - consumed) / stepRate
+                    hoursToExhaustion = CGFloat(step) + CGFloat(frac)
+                    break
+                }
+                consumed += stepRate
+                step += 1
+            }
+        }
+
+        func fmtHM(_ hours: CGFloat) -> String {
+            guard hours.isFinite, hours >= 0 else { return "—" }
+            let totalMin = Int((hours * 60).rounded())
+            return "\(totalMin / 60)h \(String(format: "%02d", totalMin % 60))m"
+        }
+        func fmtClock(_ epoch: Double) -> String {
+            let formatter = DateFormatter()
+            formatter.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "MMM d, h:mm a"
+            return formatter.string(from: Date(timeIntervalSince1970: epoch))
+        }
+
+        let exhaustsFirst = hoursToExhaustion < hoursToReset
+        let usedPct = Int((model.currentPct * 100).rounded())
+        let headline = exhaustsFirst
+            ? "\(usedPct)% used — ⚠ exhausts in \(fmtHM(hoursToExhaustion)) — before reset"
+            : "\(usedPct)% used — ✓ resets in \(fmtHM(hoursToReset))"
+        let exhaustEpoch = model.nowEpoch + Double(hoursToExhaustion) * 3600
+        let sub = exhaustsFirst
+            ? "Projected limit reached: \(fmtClock(exhaustEpoch)) · Reset: \(fmtClock(model.windowEndEpoch))"
+            : "Reset: \(fmtClock(model.windowEndEpoch)) · Projected to stay under the limit"
+        return CaptionText(
+            headline: headline,
+            headlineColor: exhaustsFirst ? maxedColor : resetColor,
+            sub: sub
+        )
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1381,7 +1513,6 @@ final class WeeklySparkView: NSView {
         }
 
         let nowHourOffset = min(CGFloat(totalWeekHours), hourOffset(model.nowEpoch))
-        let hoursToReset = max(0, CGFloat(totalWeekHours) - nowHourOffset)
 
         // ---- Night-hours assumption: 12am–8am LA is always treated as no
         // usage, rather than inferred from the window's own history — a
@@ -1411,7 +1542,6 @@ final class WeeklySparkView: NSView {
         // later can follow the same night-flat / day-sloped shape instead
         // of a single straight line to the ceiling — (hours from now,
         // cumulative pct consumed since now) at every hour boundary.
-        var hoursToExhaustion: CGFloat = .infinity
         var projectionSteps: [(hours: Double, consumed: Double)] = [(0, 0)]
         if nowIdx > 0, pctScale > 0 {
             let remainingCapacity = Double(max(0, 1 - cum[nowIdx - 1]))
@@ -1423,7 +1553,6 @@ final class WeeklySparkView: NSView {
                 let stepRate = isNightHour(stepEpoch) ? 0 : daytimeRate * pctScale
                 if stepRate > 0, consumed + stepRate >= remainingCapacity {
                     let frac = (remainingCapacity - consumed) / stepRate
-                    hoursToExhaustion = CGFloat(step) + CGFloat(frac)
                     projectionSteps.append((Double(step) + frac, remainingCapacity))
                     break
                 }
@@ -1432,30 +1561,6 @@ final class WeeklySparkView: NSView {
                 projectionSteps.append((Double(step), consumed))
             }
         }
-        let exhaustsFirst = hoursToExhaustion < hoursToReset
-
-        func fmtHM(_ hours: CGFloat) -> String {
-            guard hours.isFinite, hours >= 0 else { return "—" }
-            let totalMin = Int((hours * 60).rounded())
-            return "\(totalMin / 60)h \(String(format: "%02d", totalMin % 60))m"
-        }
-        func fmtClock(_ epoch: Double) -> String {
-            let formatter = DateFormatter()
-            formatter.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "MMM d, h:mm a"
-            return formatter.string(from: Date(timeIntervalSince1970: epoch))
-        }
-
-        let headlineColor = exhaustsFirst ? maxedColor : resetColor
-        let usedPct = Int((model.currentPct * 100).rounded())
-        let headlineText = exhaustsFirst
-            ? "\(usedPct)% used — ⚠ exhausts in \(fmtHM(hoursToExhaustion)) — before reset"
-            : "\(usedPct)% used — ✓ resets in \(fmtHM(hoursToReset))"
-        let exhaustEpoch = model.nowEpoch + Double(hoursToExhaustion) * 3600
-        let subText = exhaustsFirst
-            ? "at this pace, ~\(fmtClock(exhaustEpoch)) · resets \(fmtClock(model.windowEndEpoch))"
-            : "\(fmtClock(model.windowEndEpoch)) · at this pace you won't hit the ceiling first"
 
         // Caption block sits under the graph (right column), not on the left —
         // it's about the chart, so it stays visually grouped with it instead
@@ -1463,11 +1568,8 @@ final class WeeklySparkView: NSView {
         let captionY0 = axisBaselineY + 6
         let captionY1 = captionY0 + 22
         let captionY2 = captionY1 + 28
-        drawText(headlineText, x: chartX0, y: captionY0, width: chartW, height: 22, font: .boldSystemFont(ofSize: 12), color: headlineColor)
-        drawText(subText, x: chartX0, y: captionY1, width: chartW, height: 28, font: .systemFont(ofSize: 9.5), color: .secondaryLabelColor)
 
         guard nowIdx > 0 else {
-            drawText("No usage recorded yet this week", x: chartX0, y: captionY0, width: chartW, height: 28, font: .systemFont(ofSize: 10.5), color: .secondaryLabelColor)
             return
         }
 

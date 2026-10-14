@@ -127,6 +127,37 @@ test("renders actionable hover rows as buttons", () => {
   assert.match(source, /appendMenuItem\(accuracyCheckMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak target, weak self\] in target\?\.runAccuracyCheck\(for: self\) \}/);
 });
 
+test("makes hover text rows selectable for copying", () => {
+  assert.match(source, /private func makeSelectableLabel\(_ text: String\) -> NSTextField/);
+  assert.match(source, /label\.isSelectable = true/);
+  assert.match(source, /label\.isEditable = false/);
+  assert.match(source, /label\.isBordered = false/);
+  assert.match(source, /label\.drawsBackground = false/);
+  assert.match(source, /let label = makeSelectableLabel\(row\.label\)/);
+  assert.match(source, /let value = makeSelectableLabel\(row\.value\)/);
+  assert.match(source, /let suffix = makeSelectableLabel\(row\.suffix\)/);
+  assert.match(source, /let label = makeSelectableLabel\(text\)/);
+});
+
+test("makes weekly spark caption text selectable for copying", () => {
+  assert.match(source, /private let headlineLabel = makeSelectableLabel\(""\)/);
+  assert.match(source, /private let subLabel = makeSelectableLabel\(""\)/);
+  assert.match(source, /headlineLabel\.stringValue = caption\.headline/);
+  assert.match(source, /subLabel\.stringValue = caption\.sub/);
+  assert.match(source, /headlineLabel\.frame = NSRect\(x: 0, y: 86, width: Self\.contentWidth, height: 22\)/);
+  assert.match(source, /subLabel\.frame = NSRect\(x: 0, y: 108, width: Self\.contentWidth, height: 28\)/);
+  assert.doesNotMatch(source, /drawText\(headlineText/);
+  assert.doesNotMatch(source, /drawText\(subText/);
+});
+
+test("labels weekly spark projection and reset times clearly", () => {
+  assert.match(source, /Projected limit reached:/);
+  assert.match(source, /Reset:/);
+  assert.match(source, /Projected to stay under the limit/);
+  assert.doesNotMatch(source, /at this pace, ~/);
+  assert.doesNotMatch(source, /won't hit the ceiling first/);
+});
+
 test("closes mouseover after leaving both the menu bar and popover", () => {
   assert.match(source, /popover\.behavior = \.applicationDefined/);
   assert.match(source, /barView\.onMouseExited = \{ \[weak self\] in self\?\.scheduleHideUsageHover\(\) \}/);
