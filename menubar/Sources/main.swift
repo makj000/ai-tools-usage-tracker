@@ -1910,6 +1910,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var alertFlashTimer: Timer?
     private var hoverPopover: NSPopover?
     private var hoverHideWorkItem: DispatchWorkItem?
+    private var hoverMousePollTimer: Timer?
     private let buildQueue = DispatchQueue(label: "agentic-tool-usage-tracker.menubar-build")
     private var claudeBuildInFlight = false
     private var codexBuildInFlight = false
@@ -1963,6 +1964,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ]
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopHoverMousePolling()
         if let item = statusItem {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
@@ -2161,7 +2163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showUsageHover() {
-        hoverHideWorkItem?.cancel()
+        cancelHideUsageHover()
         guard let button = statusItem.button else { return }
         var rows: [HoverRow] = []
         for controller in controllers {
@@ -2222,6 +2224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !popover.isShown {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
+        startHoverMousePolling()
     }
 
     private func cancelHideUsageHover() {
@@ -2230,12 +2233,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func scheduleHideUsageHover() {
-        hoverHideWorkItem?.cancel()
+        guard hoverHideWorkItem == nil else { return }
         let workItem = DispatchWorkItem { [weak self] in
-            self?.hoverPopover?.performClose(nil)
+            guard let self else { return }
+            self.hoverHideWorkItem = nil
+            guard !self.isMouseInsideUsageHover() else { return }
+            self.stopHoverMousePolling()
+            self.hoverPopover?.performClose(nil)
         }
         hoverHideWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
+    }
+
+    private func startHoverMousePolling() {
+        guard hoverMousePollTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard self.hoverPopover?.isShown == true else {
+                self.stopHoverMousePolling()
+                return
+            }
+            if self.isMouseInsideUsageHover() {
+                self.cancelHideUsageHover()
+            } else {
+                self.scheduleHideUsageHover()
+            }
+        }
+        hoverMousePollTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func stopHoverMousePolling() {
+        hoverMousePollTimer?.invalidate()
+        hoverMousePollTimer = nil
+    }
+
+    private func isMouseInsideUsageHover() -> Bool {
+        let mouseLocation = NSEvent.mouseLocation
+        if let button = statusItem.button, let window = button.window {
+            let buttonFrame = window.convertToScreen(button.convert(button.bounds, to: nil))
+            if buttonFrame.contains(mouseLocation) { return true }
+        }
+        if let popoverWindow = hoverPopover?.contentViewController?.view.window,
+           popoverWindow.frame.contains(mouseLocation) {
+            return true
+        }
+        return false
     }
 
     private func refreshClaudeMenubarData() {

@@ -168,6 +168,18 @@ test("closes mouseover after leaving both the menu bar and popover", () => {
   assert.match(source, /asyncAfter\(deadline: \.now\(\) \+ 0\.35, execute: workItem\)/);
 });
 
+test("polls the pointer position so missed mouse-exit events still close the mouseover", () => {
+  assert.match(source, /private var hoverMousePollTimer: Timer\?/);
+  assert.match(source, /private func startHoverMousePolling\(\)/);
+  assert.match(source, /Timer\(timeInterval: 0\.1, repeats: true\)/);
+  assert.match(source, /RunLoop\.main\.add\(timer, forMode: \.common\)/);
+  assert.match(source, /let mouseLocation = NSEvent\.mouseLocation/);
+  assert.match(source, /buttonFrame\.contains\(mouseLocation\)/);
+  assert.match(source, /popoverWindow\.frame\.contains\(mouseLocation\)/);
+  assert.match(source, /guard !self\.isMouseInsideUsageHover\(\) else \{ return \}/);
+  assert.match(source, /private func stopHoverMousePolling\(\)/);
+});
+
 test("keeps value text in a fixed right-aligned column", () => {
   assert.match(source, /label\.frame = NSRect\(x: 0, y: 1, width: 132, height: 18\)/);
   assert.match(source, /value\.alignment = \.right/);
