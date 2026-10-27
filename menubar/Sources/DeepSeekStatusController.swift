@@ -50,10 +50,19 @@ final class DeepSeekBalanceController {
 
     private var balanceMenuItem: NSMenuItem?
     private var currentData: DeepSeekMenubarData?
+    private let claudeUsedPct: () -> Double?
+    private let codexUsedPct: () -> Double?
 
-    init(dataURL: URL, usagePageURL: URL? = URL(string: "https://platform.deepseek.com/usage")) {
+    init(
+        dataURL: URL,
+        usagePageURL: URL? = URL(string: "https://platform.deepseek.com/usage"),
+        claudeUsedPct: @escaping () -> Double? = { nil },
+        codexUsedPct: @escaping () -> Double? = { nil }
+    ) {
         self.dataURL = dataURL
         self.usagePageURL = usagePageURL
+        self.claudeUsedPct = claudeUsedPct
+        self.codexUsedPct = codexUsedPct
     }
 
     func install(into menu: NSMenu, target: AppDelegate) {
@@ -175,14 +184,26 @@ final class DeepSeekBalanceController {
         guard let hourly = data.usage?.hourly, hourly.count > 1 else { return nil }
         let now = Date().timeIntervalSince1970
         let buckets = hourly.map { DeepSeekSparkModel.HourBucket(epoch: $0.epoch, tokens: max(0, $0.tokens)) }
-        let firstEpoch = buckets.first?.epoch ?? (now - 7 * 24 * 3600)
-        let lastEpoch = buckets.last?.epoch ?? now
+
+        // Window = today ± 3 days in Pacific time: the 3 days before today,
+        // today itself, and the next 3 days. Future hours have no usage yet;
+        // the chart draws their peak/off-peak schedule instead.
+        var laCalendar = Calendar(identifier: .gregorian)
+        laCalendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        let startOfToday = laCalendar.startOfDay(for: Date())
+        let windowStart = laCalendar.date(byAdding: .day, value: -3, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(-3 * 86400)
+        let windowEnd = laCalendar.date(byAdding: .day, value: 4, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(4 * 86400)
+
         return DeepSeekSparkModel(
-            windowStartEpoch: min(firstEpoch, now - 7 * 24 * 3600),
-            windowEndEpoch: max(lastEpoch + 3600, now),
+            windowStartEpoch: windowStart.timeIntervalSince1970,
+            windowEndEpoch: windowEnd.timeIntervalSince1970,
             hourly: buckets,
             nowEpoch: now,
-            tint: tint
+            tint: tint,
+            claudeUsedPct: claudeUsedPct(),
+            codexUsedPct: codexUsedPct()
         )
     }
 

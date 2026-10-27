@@ -76,10 +76,12 @@ enum DeepSeekPricing {
     static let offPeakColor = NSColor.systemGreen
 }
 
-/// Precomputed inputs for DeepSeekSparkView — a rolling 7-day, hour-by-hour
-/// token chart. Unlike Claude/Codex weekly sparks there is no usage ceiling to
-/// project against, so the view draws raw hourly volume colored by whether
-/// each hour was peak or off-peak.
+/// Precomputed inputs for DeepSeekSparkView — an hour-by-hour token chart
+/// spanning today ± 3 days (the last 3 days, today, and the next 3 days).
+/// Unlike Claude/Codex weekly sparks there is no usage ceiling to project
+/// against, so the view draws raw hourly volume colored by whether each hour
+/// was peak or off-peak, with future hours showing the peak/off-peak
+/// schedule only.
 struct DeepSeekSparkModel {
     struct HourBucket { let epoch: Double; let tokens: Double }
 
@@ -88,6 +90,20 @@ struct DeepSeekSparkModel {
     let hourly: [HourBucket]
     let nowEpoch: Double
     let tint: NSColor
+    /// Used-fraction (0...1) of Claude's/Codex's current 5h window, so the
+    /// spark can nudge back to whichever still has headroom instead of
+    /// spending DeepSeek credit. Nil when that provider's data isn't loaded.
+    let claudeUsedPct: Double?
+    let codexUsedPct: Double?
+
+    static let preferThreshold: Double = 0.5
+
+    /// Only nudge when *both* providers still have headroom — if either one
+    /// is already busy, DeepSeek may be the better choice anyway.
+    var shouldShowPreferBanner: Bool {
+        guard let claudeUsedPct, let codexUsedPct else { return false }
+        return claudeUsedPct < Self.preferThreshold && codexUsedPct < Self.preferThreshold
+    }
 }
 
 final class DeepSeekSparkView: NSView {
@@ -95,6 +111,8 @@ final class DeepSeekSparkView: NSView {
     static let totalHeight: CGFloat = 176
 
     private let model: DeepSeekSparkModel
+    private var hoverEpoch: Double?
+    private var trackingAreaRef: NSTrackingArea?
 
     init(model: DeepSeekSparkModel) {
         self.model = model
@@ -111,6 +129,37 @@ final class DeepSeekSparkView: NSView {
         NSSize(width: Self.contentWidth, height: Self.totalHeight)
     }
 
+    override func updateTrackingAreas() {
+        if let trackingAreaRef {
+            removeTrackingArea(trackingAreaRef)
+        }
+        let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+        let trackingArea = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
+        addTrackingArea(trackingArea)
+        trackingAreaRef = trackingArea
+        super.updateTrackingAreas()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(point), bounds.width > 0 else {
+            if hoverEpoch != nil {
+                hoverEpoch = nil
+                needsDisplay = true
+            }
+            return
+        }
+        let span = max(model.windowEndEpoch - model.windowStartEpoch, 1)
+        let clampedX = max(0, min(point.x, bounds.width))
+        hoverEpoch = model.windowStartEpoch + Double(clampedX / bounds.width) * span
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hoverEpoch = nil
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let subColor = NSColor.secondaryLabelColor
         let tertColor = NSColor.tertiaryLabelColor
@@ -120,7 +169,7 @@ final class DeepSeekSparkView: NSView {
         let headline = DeepSeekPricing.headline(nowEpoch: model.nowEpoch)
         drawText(headline.text, x: 0, y: 2, width: bounds.width, height: 16, font: .boldSystemFont(ofSize: 12), color: headline.color)
         drawText(
-            "7-day hourly token usage · message-weighted estimate",
+            "Hourly token usage · today ±3 days · message-weighted estimate",
             x: 0, y: 20, width: bounds.width, height: 14,
             font: .systemFont(ofSize: 9.5), color: subColor
         )
@@ -135,26 +184,47 @@ final class DeepSeekSparkView: NSView {
         NSBezierPath(roundedRect: NSRect(x: 128, y: legendY, width: 8, height: 8), xRadius: 2, yRadius: 2).fill()
         drawText("peak full price", x: 140, y: legendY - 1, width: 118, height: 12, font: .systemFont(ofSize: 8.5), color: subColor)
 
-        // Hourly bars.
+        // Hourly bars: every hour of the today-±3-days window gets a
+        // peak/off-peak schedule cell; hours that have already elapsed also
+        // show their usage bar on top of it.
         let chartTop: CGFloat = 58
         let chartH: CGFloat = 54
         let chartW = bounds.width
-        let count = model.hourly.count
-        guard count > 1 else { return }
-        let cellW = chartW / CGFloat(count)
+        let totalHours = max(Int((model.windowEndEpoch - model.windowStartEpoch) / 3600), 1)
+        guard totalHours > 1 else { return }
+        let cellW = chartW / CGFloat(totalHours)
+        let cellWidth = max(cellW - 0.4, 0.6)
         let maxTokens = max(model.hourly.map { $0.tokens }.max() ?? 0, 1)
 
-        for (index, bucket) in model.hourly.enumerated() {
-            let x = CGFloat(index) * cellW
-            let intensity = CGFloat(min(max(bucket.tokens / maxTokens, 0), 1))
+        var tokensByHour: [Double: Double] = [:]
+        for bucket in model.hourly where bucket.tokens > 0 {
+            tokensByHour[bucket.epoch] = bucket.tokens
+        }
+
+        // 1. Peak/off-peak schedule band behind the whole window.
+        for hourIndex in 0..<totalHours {
+            let epoch = model.windowStartEpoch + Double(hourIndex) * 3600
+            let color = DeepSeekPricing.isOffPeak(epoch: epoch)
+                ? DeepSeekPricing.offPeakColor
+                : peakColor
+            color.withAlphaComponent(0.14).setFill()
+            NSBezierPath(rect: NSRect(x: CGFloat(hourIndex) * cellW, y: chartTop, width: cellWidth, height: chartH)).fill()
+        }
+
+        // 2. Usage bars for hours that have already elapsed.
+        for hourIndex in 0..<totalHours {
+            let epoch = model.windowStartEpoch + Double(hourIndex) * 3600
+            guard epoch < model.nowEpoch else { break }
+            let tokens = tokensByHour[epoch] ?? 0
+            let intensity = CGFloat(min(max(tokens / maxTokens, 0), 1))
             let barH = max(1.5, intensity * chartH)
             let y = chartTop + (chartH - barH)
-            let rect = NSRect(x: x, y: y, width: max(cellW - 0.4, 0.6), height: barH)
+            let rect = NSRect(x: CGFloat(hourIndex) * cellW, y: y, width: cellWidth, height: barH)
 
             let color: NSColor
-            if bucket.tokens <= 0 {
+            if tokens <= 0 {
                 color = NSColor.quaternaryLabelColor.withAlphaComponent(0.35)
-            } else if DeepSeekPricing.isOffPeak(epoch: bucket.epoch) {
+            } else if DeepSeekPricing.isOffPeak(epoch: epoch) {
                 color = model.tint.withAlphaComponent(0.30 + 0.65 * intensity)
             } else {
                 color = peakColor.withAlphaComponent(0.35 + 0.60 * intensity)
@@ -191,15 +261,47 @@ final class DeepSeekSparkView: NSView {
             tick = next
         }
 
-        // Now marker.
+        // Now marker: bright line + top dot + "now" badge so the current
+        // moment is unmistakable.
         let nowX = xFor(epoch: model.nowEpoch)
         if nowX >= 0 && nowX <= chartW {
             let line = NSBezierPath()
             line.move(to: NSPoint(x: nowX, y: chartTop))
             line.line(to: NSPoint(x: nowX, y: chartTop + chartH))
-            line.lineWidth = 1.2
-            model.tint.setStroke()
+            line.lineWidth = 1.6
+            model.tint.withAlphaComponent(0.95).setStroke()
             line.stroke()
+            model.tint.setFill()
+            NSBezierPath(ovalIn: NSRect(x: nowX - 3, y: chartTop - 3, width: 6, height: 6)).fill()
+            drawBadge("now", centerX: nowX, topY: chartTop + 2, background: model.tint, textColor: .white)
+        }
+
+        // Hover marker: when the mouse is over the chart, a dashed line marks
+        // the hovered hour and a badge shows its date and time.
+        if let hoverEpoch {
+            let hoverX = xFor(epoch: hoverEpoch)
+            if hoverX >= 0 && hoverX <= chartW {
+                let line = NSBezierPath()
+                line.move(to: NSPoint(x: hoverX, y: chartTop))
+                line.line(to: NSPoint(x: hoverX, y: chartTop + chartH))
+                line.lineWidth = 1.0
+                line.setLineDash([2, 2], count: 2, phase: 0)
+                NSColor.labelColor.withAlphaComponent(0.85).setStroke()
+                line.stroke()
+                drawBadge(
+                    hoverTimeLabel(epoch: hoverEpoch),
+                    centerX: hoverX,
+                    topY: chartTop + chartH - 16,
+                    background: NSColor.black.withAlphaComponent(0.78),
+                    textColor: .white
+                )
+            }
+        }
+
+        // Prefer-Claude/Codex banner: drawn last so it sits on top of the
+        // bars, gridlines, and now/hover markers for the current window.
+        if model.shouldShowPreferBanner {
+            drawPreferBanner(chartTop: chartTop, chartH: chartH, chartW: chartW)
         }
 
         drawText(
@@ -209,9 +311,62 @@ final class DeepSeekSparkView: NSView {
         )
     }
 
+    private func drawPreferBanner(chartTop: CGFloat, chartH: CGFloat, chartW: CGFloat) {
+        let claudePct = Int(((model.claudeUsedPct ?? 0) * 100).rounded())
+        let codexPct = Int(((model.codexUsedPct ?? 0) * 100).rounded())
+        let mainText = "优先用 Claude / Codex"
+        let subText = "Claude \(claudePct)% · Codex \(codexPct)% 已用"
+
+        let mainAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 12.5), .foregroundColor: NSColor.white]
+        let subAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8.5), .foregroundColor: NSColor.white.withAlphaComponent(0.82)]
+        let mainString = NSAttributedString(string: mainText, attributes: mainAttrs)
+        let subString = NSAttributedString(string: subText, attributes: subAttrs)
+        let mainSize = mainString.size()
+        let subSize = subString.size()
+
+        let padX: CGFloat = 16
+        let padY: CGFloat = 7
+        let lineGap: CGFloat = 1
+        let boxW = max(mainSize.width, subSize.width) + padX * 2
+        let boxH = mainSize.height + subSize.height + lineGap + padY * 2
+        let boxX = (chartW - boxW) / 2
+        let boxY = chartTop + (chartH - boxH) / 2
+
+        model.tint.setFill()
+        NSBezierPath(roundedRect: NSRect(x: boxX, y: boxY, width: boxW, height: boxH), xRadius: 7, yRadius: 7).fill()
+        mainString.draw(at: NSPoint(x: boxX + (boxW - mainSize.width) / 2, y: boxY + padY))
+        subString.draw(at: NSPoint(x: boxX + (boxW - subSize.width) / 2, y: boxY + padY + mainSize.height + lineGap))
+    }
+
     private func xFor(epoch: Double) -> CGFloat {
         let span = max(model.windowEndEpoch - model.windowStartEpoch, 1)
         return CGFloat((epoch - model.windowStartEpoch) / span) * bounds.width
+    }
+
+    private func hoverTimeLabel(epoch: Double) -> String {
+        let formatter = DateFormatter()
+        formatter.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE MMM d, HH:mm"
+        return "\(formatter.string(from: Date(timeIntervalSince1970: epoch))) PT"
+    }
+
+    private func drawBadge(_ text: String, centerX: CGFloat, topY: CGFloat, background: NSColor, textColor: NSColor) {
+        let font = NSFont.boldSystemFont(ofSize: 8.5)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
+        let textSize = NSAttributedString(string: text, attributes: attrs).size()
+        let padX: CGFloat = 4
+        let padY: CGFloat = 2
+        let badgeW = textSize.width + padX * 2
+        let badgeH = textSize.height + padY * 2
+        var x = centerX - badgeW / 2
+        x = max(0, min(x, bounds.width - badgeW))
+        let badgeRect = NSRect(x: x, y: topY, width: badgeW, height: badgeH)
+        background.setFill()
+        NSBezierPath(roundedRect: badgeRect, xRadius: 3, yRadius: 3).fill()
+        NSAttributedString(string: text, attributes: attrs).draw(
+            in: NSRect(x: x + padX, y: topY + padY, width: textSize.width, height: textSize.height)
+        )
     }
 
     private func drawText(

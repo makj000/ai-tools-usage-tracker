@@ -247,14 +247,24 @@ final class CombinedBarView: NSView {
         onMouseExited?()
     }
 
+    // DeepSeek has no usage window, so its segment of the strip is a 24h
+    // wall clock instead of the Claude/Codex window/weekly bars.
+    var drawsDeepSeekClock: Bool = true
+
     override func draw(_ dirtyRect: NSRect) {
-        guard !providers.isEmpty else { return }
+        let clockColumns = drawsDeepSeekClock ? 1 : 0
+        let columnCount = providers.count + clockColumns
+        guard columnCount > 0 else { return }
         let sectionGap: CGFloat = 2
-        let totalGap = sectionGap * CGFloat(max(providers.count - 1, 0))
-        let providerWidth = max((bounds.width - totalGap) / CGFloat(providers.count), 0)
+        let totalGap = sectionGap * CGFloat(max(columnCount - 1, 0))
+        let columnWidth = max((bounds.width - totalGap) / CGFloat(columnCount), 0)
         for (idx, provider) in providers.enumerated() {
-            let originX = CGFloat(idx) * (providerWidth + sectionGap)
-            drawProvider(x: originX, width: providerWidth, provider: provider)
+            let originX = CGFloat(idx) * (columnWidth + sectionGap)
+            drawProvider(x: originX, width: columnWidth, provider: provider)
+        }
+        if drawsDeepSeekClock {
+            let originX = CGFloat(providers.count) * (columnWidth + sectionGap)
+            drawDeepSeekClock(x: originX, width: columnWidth)
         }
     }
 
@@ -402,6 +412,118 @@ final class CombinedBarView: NSView {
             }
         }
     }
+
+    // DeepSeek segment: a 24-hour wall clock colored by the peak/off-peak
+    // pricing schedule. Each ring cell is one Pacific-time hour of today,
+    // classified with the same UTC-weekday rule the rest of the app uses, so
+    // DST shifts and weekend off-peak blocks come out right automatically.
+    // The hand points at the current time; the bright arc from the hand to
+    // the next price change (or to midnight when the period continues into
+    // tomorrow) is the time left in the current period.
+    private func drawDeepSeekClock(x: CGFloat, width: CGFloat) {
+        let diameter = min(max(width - 3, 0), bounds.height - 4)
+        guard diameter >= 8 else { return }
+        let cx = x + width / 2
+        let cy = bounds.height / 2
+        let rOuter = diameter / 2
+        let ringWidth = max(2.6, min(3.4, diameter * 0.2))
+        let rCenter = rOuter - ringWidth / 2
+
+        var laCalendar = Calendar(identifier: .gregorian)
+        laCalendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        let now = Date()
+        let startOfToday = laCalendar.startOfDay(for: now)
+        let endOfToday = startOfToday.addingTimeInterval(86400)
+
+        func dayFraction(of date: Date) -> CGFloat {
+            max(0, min(1, CGFloat(date.timeIntervalSince(startOfToday) / 86400)))
+        }
+        func angle(forFraction f: CGFloat) -> CGFloat {
+            90 - f * 360
+        }
+        func strokeRingArc(startFraction: CGFloat, endFraction: CGFloat, color: NSColor) {
+            let path = NSBezierPath()
+            path.lineWidth = ringWidth
+            path.lineCapStyle = .butt
+            path.appendArc(
+                withCenter: NSPoint(x: cx, y: cy),
+                radius: rCenter,
+                startAngle: angle(forFraction: startFraction),
+                endAngle: angle(forFraction: endFraction),
+                clockwise: true
+            )
+            color.setStroke()
+            path.stroke()
+        }
+
+        // 1. The full 24h schedule ring, dimmed.
+        for hour in 0..<24 {
+            let epoch = pacificHourEpoch(hour: hour, calendar: laCalendar, dayStart: startOfToday)
+            let color = DeepSeekPricing.isOffPeak(epoch: epoch)
+                ? DeepSeekPricing.offPeakColor
+                : DeepSeekPricing.peakColor
+            strokeRingArc(
+                startFraction: CGFloat(hour) / 24,
+                endFraction: CGFloat(hour + 1) / 24,
+                color: color.withAlphaComponent(0.5)
+            )
+        }
+
+        // 2. Bright arc: from "now" to the next price change. When the next
+        //    change falls after midnight the arc runs to the top of the dial
+        //    (12 o'clock = next day), meaning "this period continues".
+        let nowFraction = dayFraction(of: now)
+        let nowIsOffPeak = DeepSeekPricing.isOffPeak(epoch: now.timeIntervalSince1970)
+        let currentColor = nowIsOffPeak ? DeepSeekPricing.offPeakColor : DeepSeekPricing.peakColor
+        let nextTransition = DeepSeekPricing.nextTransition(nowEpoch: now.timeIntervalSince1970)
+        let periodEnd = nextTransition.map { min($0, endOfToday.timeIntervalSince1970) } ?? endOfToday.timeIntervalSince1970
+        var periodEndFraction = max(nowFraction, dayFraction(of: Date(timeIntervalSince1970: periodEnd)))
+        if periodEndFraction - nowFraction > 0.999 {
+            periodEndFraction = nowFraction + 0.999 // guard against a full 360° arc at exactly midnight
+        }
+        if periodEndFraction - nowFraction > 0.0005 {
+            strokeRingArc(
+                startFraction: nowFraction,
+                endFraction: periodEndFraction,
+                color: currentColor.withAlphaComponent(0.95)
+            )
+        }
+
+        // 3. Next-transition tick — drawn only when the change happens today.
+        //    When the period runs past midnight, no tick is drawn; the bright
+        //    arc simply running to 12 o'clock already says "continues".
+        if let next = nextTransition, next < endOfToday.timeIntervalSince1970 {
+            let tickFraction = dayFraction(of: Date(timeIntervalSince1970: next))
+            let tickAngle = angle(forFraction: tickFraction)
+            let tickPoint = NSPoint(
+                x: cx + cos(tickAngle * .pi / 180) * rCenter,
+                y: cy + sin(tickAngle * .pi / 180) * rCenter
+            )
+            NSColor.labelColor.withAlphaComponent(0.96).setFill()
+            NSBezierPath(ovalIn: NSRect(x: tickPoint.x - 1.5, y: tickPoint.y - 1.5, width: 3, height: 3)).fill()
+        }
+
+        // 4. The hand + center dot.
+        let handLength = max(rCenter - 1.0, 1)
+        let handEnd = NSPoint(
+            x: cx + cos(angle(forFraction: nowFraction) * .pi / 180) * handLength,
+            y: cy + sin(angle(forFraction: nowFraction) * .pi / 180) * handLength
+        )
+        let hand = NSBezierPath()
+        hand.move(to: NSPoint(x: cx, y: cy))
+        hand.line(to: handEnd)
+        hand.lineWidth = 1.2
+        hand.lineCapStyle = .round
+        NSColor.labelColor.withAlphaComponent(0.96).setStroke()
+        hand.stroke()
+        NSColor.labelColor.withAlphaComponent(0.96).setFill()
+        NSBezierPath(ovalIn: NSRect(x: cx - 1.4, y: cy - 1.4, width: 2.8, height: 2.8)).fill()
+    }
+
+    private func pacificHourEpoch(hour: Int, calendar: Calendar, dayStart: Date) -> Double {
+        calendar.date(bySettingHour: hour, minute: 0, second: 0, of: dayStart)?.timeIntervalSince1970
+            ?? dayStart.addingTimeInterval(Double(hour) * 3600).timeIntervalSince1970
+    }
 }
 
 final class ProviderStatusController {
@@ -411,6 +533,7 @@ final class ProviderStatusController {
     let theme: ProviderTheme
     let usagePageURL: URL?
     let apiCreditURL: URL?
+    let apiBillingURL: URL?
     let accuracyURL: URL?
 
     private let openTitle: String
@@ -427,6 +550,8 @@ final class ProviderStatusController {
     private var usageCreditsMenuItem: NSMenuItem?
     private var modelAlertMenuItem: NSMenuItem?
     private var apiCreditMenuItem: NSMenuItem?
+    private var apiBillingMenuItem: NSMenuItem?
+    private var subscriptionSwitchMenuItem: NSMenuItem?
     private var openMenuItem: NSMenuItem!
     private var lastReportPath: String?
     private var lastUsageCreditsURL: URL?
@@ -443,6 +568,7 @@ final class ProviderStatusController {
         self.theme = theme
         self.usagePageURL = usagePageURL
         self.apiCreditURL = apiCreditURL
+        self.apiBillingURL = apiBillingURL
         self.accuracyURL = accuracyURL
     }
 
@@ -510,6 +636,13 @@ final class ProviderStatusController {
         usageCreditsMenuItem = ucItem
         menu.addItem(ucItem)
 
+        if sectionTitle == "Claude" {
+            let item = NSMenuItem(title: "    switch from api to subscription: rm ~/.config/anthropic/credentials/default.json then do claude logout", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            subscriptionSwitchMenuItem = item
+            menu.addItem(item)
+        }
+
         let maItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         maItem.isEnabled = false
         maItem.isHidden = true
@@ -524,6 +657,14 @@ final class ProviderStatusController {
             menu.addItem(item)
         }
 
+        if apiBillingURL != nil {
+            let item = NSMenuItem(title: "API Billing", action: #selector(AppDelegate.openApiBillingFromMenuItem(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = self
+            apiBillingMenuItem = item
+            menu.addItem(item)
+        }
+
         menu.addItem(.separator())
     }
 
@@ -533,7 +674,6 @@ final class ProviderStatusController {
         let label = NSTextField(labelWithString: title)
         label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         label.textColor = NSColor.labelColor
-    let apiBillingURL: URL?
         label.frame = NSRect(x: 14, y: 4, width: 230, height: 14)
         container.addSubview(label)
         item.view = container
@@ -550,11 +690,14 @@ final class ProviderStatusController {
         NSWorkspace.shared.open(usagePageURL)
     }
 
-    private var apiBillingMenuItem: NSMenuItem?
-    private var subscriptionSwitchMenuItem: NSMenuItem?
     func openApiCredit() {
         guard let apiCreditURL else { return }
         NSWorkspace.shared.open(apiCreditURL)
+    }
+
+    func openApiBilling() {
+        guard let apiBillingURL else { return }
+        NSWorkspace.shared.open(apiBillingURL)
     }
 
     func openUsageCredits() {
@@ -568,7 +711,6 @@ final class ProviderStatusController {
               let data = try? Data(contentsOf: accuracyURL),
               let status = try? JSONDecoder().decode(AccuracyStatus.self, from: data) else {
             item.title = "Accuracy: not checked yet"
-        self.apiBillingURL = apiBillingURL
             return
         }
         item.title = status.menuTitle()
@@ -648,6 +790,13 @@ final class ProviderStatusController {
         return pct
     }
 
+    /// Used-fraction (0...1) of this provider's current 5h window, the same
+    /// value the top bar segment shows. Used by DeepSeekBalanceController to
+    /// decide whether to nudge back to Claude/Codex when they still have headroom.
+    func currentWindowUsedPct() -> Double? {
+        displayBarPct(for: currentData?.resolvedPrimary)
+    }
+
     private func updateDisplay(data: MenubarData) {
         if let primaryDisplayLabel {
             if let metric = data.resolvedPrimary, let pct = metric.pct {
@@ -657,14 +806,6 @@ final class ProviderStatusController {
             } else {
                 primaryMenuItem.title = "\(primaryDisplayLabel) - no data yet"
             }
-        if apiBillingURL != nil {
-            let item = NSMenuItem(title: "API Billing", action: #selector(AppDelegate.openApiBillingFromMenuItem(_:)), keyEquivalent: "")
-            item.target = target
-            item.representedObject = self
-            apiBillingMenuItem = item
-            menu.addItem(item)
-        }
-
         }
 
         if let metric = data.resolvedSecondary, let pct = metric.pct {
@@ -695,11 +836,6 @@ final class ProviderStatusController {
         if let spent = data.extraSpent {
             if let purchased = data.extraPurchased {
                 let balance = max(0, purchased - spent)
-    func openApiBilling() {
-        guard let apiBillingURL else { return }
-        NSWorkspace.shared.open(apiBillingURL)
-    }
-
                 extraCreditMenuItem?.title = "    Extra credit: $\(String(format: "%.2f", balance)) left of $\(String(format: "%.2f", purchased))"
             } else {
                 extraCreditMenuItem?.title = "    Extra credit: $\(String(format: "%.2f", spent)) spent"
@@ -802,8 +938,10 @@ final class ProviderStatusController {
         appendMenuItem(accuracyCheckMenuItem, to: &sideRows, tint: theme.tint) { [weak target, weak self] in target?.runAccuracyCheck(for: self) }
         appendMenuItem(extraCreditMenuItem, to: &sideRows, tint: theme.tint)
         appendMenuItem(usageCreditsMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsageCredits() }
+        appendMenuItem(subscriptionSwitchMenuItem, to: &sideRows, tint: theme.tint)
         appendMenuItem(modelAlertMenuItem, to: &sideRows, tint: NSColor.systemRed)
         appendMenuItem(apiCreditMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openApiCredit() }
+        appendMenuItem(apiBillingMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openApiBilling() }
 
         if let sparkModel = weeklySparkModel() {
             rows.append(.weeklySparkWithSide(sparkModel, sideRows))
@@ -941,7 +1079,6 @@ final class ProviderStatusController {
             return "\(label) - \(usedPct)% used (\(leftPct)% left, resets \(resetParts.joined(separator: " "))\(resetNote))"
         }
         if let detail = metric.detail, !detail.isEmpty {
-        appendMenuItem(apiBillingMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openApiBilling() }
             if let estimate = metric.usageDisplay, estimate.localizedCaseInsensitiveContains("est") {
                 return "\(label) - \(estimate) (\(detail))"
             }
@@ -1918,7 +2055,7 @@ final class UsageHoverViewController: NSViewController {
 
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var barView: CombinedBarView!
     private var controllers: [ProviderStatusController] = []
@@ -1929,6 +2066,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hoverPopover: NSPopover?
     private var hoverHideWorkItem: DispatchWorkItem?
     private var hoverMousePollTimer: Timer?
+    private var hoverKeyMonitor: Any?
     private let buildQueue = DispatchQueue(label: "agentic-tool-usage-tracker.menubar-build")
     private var claudeBuildInFlight = false
     private var codexBuildInFlight = false
@@ -2002,6 +2140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ),
                 usagePageURL: URL(string: "https://claude.ai/settings/usage"),
                 apiCreditURL: URL(string: "https://platform.claude.com/dashboard"),
+                apiBillingURL: URL(string: "https://platform.claude.com/settings/billing"),
                 accuracyURL: Self.claudeAccuracyURL
             ),
             ProviderStatusController(
@@ -2018,7 +2157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         ]
 
-        deepseekController = DeepSeekBalanceController(dataURL: Self.deepseekDataURL)
+        deepseekController = DeepSeekBalanceController(
+            dataURL: Self.deepseekDataURL,
+            claudeUsedPct: { [weak self] in self?.controllers.first?.currentWindowUsedPct() },
+            codexUsedPct: { [weak self] in self?.controllers.dropFirst().first?.currentWindowUsedPct() }
+        )
 
         buildMenu()
         refreshAll()
@@ -2027,7 +2170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.refreshAll()
         }
         barRedrawTimer?.invalidate()
-        barRedrawTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        barRedrawTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             self?.barView.needsDisplay = true
         }
         alertFlashTimer?.invalidate()
@@ -2049,6 +2192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             btn.title = ""
             barView = CombinedBarView(frame: NSRect(x: 2, y: 0, width: barW, height: NSStatusBar.system.thickness))
             barView.autoresizingMask = .height
+            barView.drawsDeepSeekClock = true
             barView.onMouseEntered = { [weak self] in self?.showUsageHover() }
             barView.onMouseExited = { [weak self] in self?.scheduleHideUsageHover() }
             btn.addSubview(barView)
@@ -2140,7 +2284,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshFromDataFiles() {
         refreshDebugStatus()
         controllers.forEach { $0.refresh() }
-                apiBillingURL: URL(string: "https://platform.claude.com/settings/billing"),
         deepseekController?.refresh()
         barView.providers = controllers.map { $0.barState() }
         if !hasActiveModelAlert() {
@@ -2232,6 +2375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let popover = hoverPopover ?? NSPopover()
         popover.behavior = .applicationDefined
+        popover.delegate = self
         popover.animates = false
         popover.contentViewController = UsageHoverViewController(
             rows: rows,
@@ -2244,6 +2388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
         startHoverMousePolling()
+        installHoverKeyMonitor()
     }
 
     private func cancelHideUsageHover() {
@@ -2257,11 +2402,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.hoverHideWorkItem = nil
             guard !self.isMouseInsideUsageHover() else { return }
-            self.stopHoverMousePolling()
-            self.hoverPopover?.performClose(nil)
+            self.closeUsageHover()
         }
         hoverHideWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
+    }
+
+    private func closeUsageHover() {
+        cancelHideUsageHover()
+        stopHoverMousePolling()
+        hoverPopover?.performClose(nil)
+        removeHoverKeyMonitor()
     }
 
     private func startHoverMousePolling() {
@@ -2298,6 +2449,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         return false
+    }
+
+    private func installHoverKeyMonitor() {
+        guard hoverKeyMonitor == nil else { return }
+        hoverKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard self?.hoverPopover?.isShown == true else { return event }
+            if event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}" {
+                self?.closeUsageHover()
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeHoverKeyMonitor() {
+        if let hoverKeyMonitor {
+            NSEvent.removeMonitor(hoverKeyMonitor)
+            self.hoverKeyMonitor = nil
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        cancelHideUsageHover()
+        stopHoverMousePolling()
+        removeHoverKeyMonitor()
     }
 
     private func refreshClaudeMenubarData() {
@@ -2413,6 +2589,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openUsagePageFromMenuItem(_ sender: NSMenuItem) {
         guard let controller = sender.representedObject as? ProviderStatusController else { return }
         controller.openUsagePage()
+    }
+
+    @objc func openApiBillingFromMenuItem(_ sender: NSMenuItem) {
+        guard let controller = sender.representedObject as? ProviderStatusController else { return }
+        controller.openApiBilling()
     }
 
     @objc func openApiCreditFromMenuItem(_ sender: NSMenuItem) {
@@ -2566,8 +2747,3 @@ app.setActivationPolicy(.accessory)
 let delegate = AppDelegate()
 app.delegate = delegate
 app.run()
-    @objc func openApiBillingFromMenuItem(_ sender: NSMenuItem) {
-        guard let controller = sender.representedObject as? ProviderStatusController else { return }
-        controller.openApiBilling()
-    }
-

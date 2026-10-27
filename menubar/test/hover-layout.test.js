@@ -159,6 +159,13 @@ test("labels weekly spark projection and reset times clearly", () => {
   assert.doesNotMatch(source, /won't hit the ceiling first/);
 });
 
+test("shows the Claude API-to-subscription switch note", () => {
+  assert.match(source, /private var subscriptionSwitchMenuItem: NSMenuItem\?/);
+  assert.match(source, /sectionTitle == "Claude"/);
+  assert.match(source, /switch from api to subscription: rm ~\/\.config\/anthropic\/credentials\/default\.json then do claude logout/);
+  assert.match(source, /appendMenuItem\(subscriptionSwitchMenuItem, to: &sideRows, tint: theme\.tint\)/);
+});
+
 test("closes mouseover after leaving both the menu bar and popover", () => {
   assert.match(source, /popover\.behavior = \.applicationDefined/);
   assert.match(source, /barView\.onMouseExited = \{ \[weak self\] in self\?\.scheduleHideUsageHover\(\) \}/);
@@ -179,6 +186,17 @@ test("polls the pointer position so missed mouse-exit events still close the mou
   assert.match(source, /popoverWindow\.frame\.contains\(mouseLocation\)/);
   assert.match(source, /guard !self\.isMouseInsideUsageHover\(\) else \{ return \}/);
   assert.match(source, /private func stopHoverMousePolling\(\)/);
+});
+
+test("closes mouseover when Escape is pressed", () => {
+  assert.match(source, /NSPopoverDelegate/);
+  assert.match(source, /private var hoverKeyMonitor: Any\?/);
+  assert.match(source, /NSEvent\.addLocalMonitorForEvents\(matching: \.keyDown\)/);
+  assert.match(source, /event\.keyCode == 53/);
+  assert.match(source, /event\.charactersIgnoringModifiers == "\\u\{1b\}"/);
+  assert.match(source, /self\?\.closeUsageHover\(\)/);
+  assert.match(source, /func popoverDidClose\(_ notification: Notification\)/);
+  assert.match(source, /NSEvent\.removeMonitor\(hoverKeyMonitor\)/);
 });
 
 test("keeps value text in a fixed right-aligned column", () => {
