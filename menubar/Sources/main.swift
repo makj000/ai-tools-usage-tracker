@@ -432,7 +432,7 @@ final class ProviderStatusController {
     private var lastUsageCreditsURL: URL?
     private var currentData: MenubarData?
 
-    init(dataURL: URL, weeklyResetCacheURL: URL? = nil, openTitle: String, sectionTitle: String, fallbackBuildCommand: String, theme: ProviderTheme, usagePageURL: URL? = nil, apiCreditURL: URL? = nil, accuracyURL: URL? = nil, primaryDisplayLabel: String? = "5 hour", secondaryDisplayLabel: String = "weekly") {
+    init(dataURL: URL, weeklyResetCacheURL: URL? = nil, openTitle: String, sectionTitle: String, fallbackBuildCommand: String, theme: ProviderTheme, usagePageURL: URL? = nil, apiCreditURL: URL? = nil, apiBillingURL: URL? = nil, accuracyURL: URL? = nil, primaryDisplayLabel: String? = "5 hour", secondaryDisplayLabel: String = "weekly") {
         self.dataURL = dataURL
         self.weeklyResetCacheURL = weeklyResetCacheURL
         self.openTitle = openTitle
@@ -533,6 +533,7 @@ final class ProviderStatusController {
         let label = NSTextField(labelWithString: title)
         label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         label.textColor = NSColor.labelColor
+    let apiBillingURL: URL?
         label.frame = NSRect(x: 14, y: 4, width: 230, height: 14)
         container.addSubview(label)
         item.view = container
@@ -549,6 +550,8 @@ final class ProviderStatusController {
         NSWorkspace.shared.open(usagePageURL)
     }
 
+    private var apiBillingMenuItem: NSMenuItem?
+    private var subscriptionSwitchMenuItem: NSMenuItem?
     func openApiCredit() {
         guard let apiCreditURL else { return }
         NSWorkspace.shared.open(apiCreditURL)
@@ -565,6 +568,7 @@ final class ProviderStatusController {
               let data = try? Data(contentsOf: accuracyURL),
               let status = try? JSONDecoder().decode(AccuracyStatus.self, from: data) else {
             item.title = "Accuracy: not checked yet"
+        self.apiBillingURL = apiBillingURL
             return
         }
         item.title = status.menuTitle()
@@ -653,6 +657,14 @@ final class ProviderStatusController {
             } else {
                 primaryMenuItem.title = "\(primaryDisplayLabel) - no data yet"
             }
+        if apiBillingURL != nil {
+            let item = NSMenuItem(title: "API Billing", action: #selector(AppDelegate.openApiBillingFromMenuItem(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = self
+            apiBillingMenuItem = item
+            menu.addItem(item)
+        }
+
         }
 
         if let metric = data.resolvedSecondary, let pct = metric.pct {
@@ -683,6 +695,11 @@ final class ProviderStatusController {
         if let spent = data.extraSpent {
             if let purchased = data.extraPurchased {
                 let balance = max(0, purchased - spent)
+    func openApiBilling() {
+        guard let apiBillingURL else { return }
+        NSWorkspace.shared.open(apiBillingURL)
+    }
+
                 extraCreditMenuItem?.title = "    Extra credit: $\(String(format: "%.2f", balance)) left of $\(String(format: "%.2f", purchased))"
             } else {
                 extraCreditMenuItem?.title = "    Extra credit: $\(String(format: "%.2f", spent)) spent"
@@ -924,6 +941,7 @@ final class ProviderStatusController {
             return "\(label) - \(usedPct)% used (\(leftPct)% left, resets \(resetParts.joined(separator: " "))\(resetNote))"
         }
         if let detail = metric.detail, !detail.isEmpty {
+        appendMenuItem(apiBillingMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openApiBilling() }
             if let estimate = metric.usageDisplay, estimate.localizedCaseInsensitiveContains("est") {
                 return "\(label) - \(estimate) (\(detail))"
             }
@@ -2122,6 +2140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshFromDataFiles() {
         refreshDebugStatus()
         controllers.forEach { $0.refresh() }
+                apiBillingURL: URL(string: "https://platform.claude.com/settings/billing"),
         deepseekController?.refresh()
         barView.providers = controllers.map { $0.barState() }
         if !hasActiveModelAlert() {
@@ -2547,3 +2566,8 @@ app.setActivationPolicy(.accessory)
 let delegate = AppDelegate()
 app.delegate = delegate
 app.run()
+    @objc func openApiBillingFromMenuItem(_ sender: NSMenuItem) {
+        guard let controller = sender.representedObject as? ProviderStatusController else { return }
+        controller.openApiBilling()
+    }
+

@@ -124,6 +124,7 @@ test("renders actionable hover rows as buttons", () => {
   assert.match(source, /case \.button\(let title, let tint, let action\):/);
   assert.match(source, /appendMenuItem\(openUsageMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak self\] in self\?\.openUsagePage\(\) \}/);
   assert.match(source, /appendMenuItem\(apiCreditMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak self\] in self\?\.openApiCredit\(\) \}/);
+  assert.match(source, /appendMenuItem\(apiBillingMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak self\] in self\?\.openApiBilling\(\) \}/);
   assert.match(source, /appendMenuItem\(accuracyCheckMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak target, weak self\] in target\?\.runAccuracyCheck\(for: self\) \}/);
 });
 
