@@ -85,11 +85,39 @@ const CLAUDE_TOOLS = [
   "Bash(git diff*)", "Bash(git status*)", "Bash(git checkout *)",
 ].join(",");
 
+// execFileSync's default Error.message echoes the full argv, including our
+// multi-KB prompt, so keep persisted failures short.
+function shortError(e) {
+  const stderr = e.stderr ? e.stderr.toString().trim() : "";
+  const stdout = e.stdout ? e.stdout.toString().trim() : "";
+  return stderr || stdout || e.message;
+}
+
+function detectRetryableInvocationFailure(e) {
+  const stdout = e.stdout ? e.stdout.toString() : "";
+  const env = extractJsonObject(stdout);
+  if (env && env.api_error_status === 429) return env.result || "rate limit hit";
+  const combined = `${stdout} ${e.stderr ? e.stderr.toString() : ""}`;
+  if (/session limit|rate limit|usage limit|not logged in|please run \/login/i.test(combined)) {
+    return (env && env.result) || "agent unavailable";
+  }
+  return null;
+}
+
 function runClaude(prompt) {
-  const cliArgs = ["-p", prompt, "--output-format", "json", "--allowedTools", CLAUDE_TOOLS];
-  const raw = execFileSync("claude", cliArgs, {
-    cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 1000 * 60 * 15,
-  });
+  const cliArgs = ["-p", "--output-format", "json", "--allowedTools", CLAUDE_TOOLS];
+  let raw;
+  try {
+    raw = execFileSync("claude", cliArgs, {
+      cwd: REPO_ROOT, input: prompt, encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024, timeout: 1000 * 60 * 15,
+    });
+  } catch (e) {
+    const retryableMsg = detectRetryableInvocationFailure(e);
+    const err = new Error(retryableMsg ? `claude: ${retryableMsg}` : shortError(e));
+    err.retryable = !!retryableMsg;
+    throw err;
+  }
   // --output-format json wraps the result; the verdict is inside .result.
   const env = extractJsonObject(raw);
   const inner = env && typeof env.result === "string" ? extractJsonObject(env.result) : null;
@@ -99,31 +127,49 @@ function runClaude(prompt) {
 function runCodex(prompt) {
   const lastMsgPath = path.join(path.dirname(STATUS_PATH), ".codex-last-message.txt");
   const cliArgs = [
-    "exec", prompt,
+    "exec",
     "-C", REPO_ROOT,
     "-s", "workspace-write",
     "--output-last-message", lastMsgPath,
     "--skip-git-repo-check",
   ];
-  execFileSync("codex", cliArgs, {
-    encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 1000 * 60 * 15,
-  });
+  try {
+    execFileSync("codex", cliArgs, {
+      input: prompt, encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024, timeout: 1000 * 60 * 15,
+    });
+  } catch (e) {
+    const retryableMsg = detectRetryableInvocationFailure(e);
+    const err = new Error(retryableMsg ? `codex: ${retryableMsg}` : shortError(e));
+    err.retryable = !!retryableMsg;
+    throw err;
+  }
   const lastMsg = fs.readFileSync(lastMsgPath, "utf8");
   return extractJsonObject(lastMsg);
 }
 
-function runAgent(agentKey, prompt) {
+// Retry the other CLI when the preferred one is temporarily unusable.
+function runWithFallback(primaryKey, prompt, { claudeAvailable, codexAvailable }) {
   if (MOCK_AGENT) {
     log("--mock-agent: reading verdict from", MOCK_AGENT);
-    return readJsonSafe(path.resolve(MOCK_AGENT));
+    return { agentUsed: primaryKey, verdict: readJsonSafe(path.resolve(MOCK_AGENT)) };
   }
-  log(`invoking ${agentKey}…`);
-  try {
-    return agentKey === "codex" ? runCodex(prompt) : runClaude(prompt);
-  } catch (e) {
-    log(`${agentKey} invocation failed:`, e.message);
-    return { status: "error", summary: `${agentKey} invocation failed`, notes: e.message };
+  const available = { claude: claudeAvailable, codex: codexAvailable };
+  const order = primaryKey === "codex" ? ["codex", "claude"] : ["claude", "codex"];
+  let lastFailure = null;
+  for (const key of order) {
+    if (!available[key]) continue;
+    log(`invoking ${key}…`);
+    try {
+      return { agentUsed: key, verdict: key === "codex" ? runCodex(prompt) : runClaude(prompt) };
+    } catch (e) {
+      log(`${key} invocation failed${e.retryable ? " (retrying other agent)" : ""}:`, e.message);
+      lastFailure = { key, e };
+      if (!e.retryable) break;
+    }
   }
+  const { key, e } = lastFailure || { key: primaryKey, e: new Error("no agent binary available") };
+  return { agentUsed: key, verdict: { status: "error", summary: `${key} invocation failed`, notes: e.message } };
 }
 
 function writeDiff() {
@@ -140,21 +186,24 @@ function writeDiff() {
 function main() {
   const claudeData = readJsonSafe(CLAUDE_MENUBAR_JSON);
   const codexData = readJsonSafe(CODEX_MENUBAR_JSON);
+  const claudeAvailable = binExists("claude");
+  const codexAvailable = binExists("codex");
   const agentKey = MOCK_AGENT ? "claude" : pickAgent({
-    claudeAvailable: binExists("claude"),
-    codexAvailable: binExists("codex"),
+    claudeAvailable,
+    codexAvailable,
     claudeWindowPct: claudeData?.window?.pct,
     codexWindowPct: codexData?.window?.pct,
   });
 
   const prompt = buildPrompt();
-  const verdict = runAgent(agentKey, prompt) || { status: "error", summary: "no verdict returned" };
+  const { agentUsed, verdict: rawVerdict } = runWithFallback(agentKey, prompt, { claudeAvailable, codexAvailable });
+  const verdict = rawVerdict || { status: "error", summary: "no verdict returned" };
 
   writeDiff();
   const now = new Date().toISOString();
   const out = {
     checkedAt: now,
-    agent: agentKey,
+    agent: agentUsed,
     status: verdict.status || "error",
     summary: verdict.summary || verdict.notes || null,
     filesChanged: verdict.filesChanged || [],
@@ -165,9 +214,9 @@ function main() {
   fs.writeFileSync(STATUS_PATH, JSON.stringify(out, null, 2));
   fs.appendFileSync(
     HISTORY_PATH,
-    JSON.stringify({ at: now, agent: agentKey, description: DESCRIPTION, ...out }) + "\n"
+    JSON.stringify({ at: now, agent: agentUsed, description: DESCRIPTION, ...out }) + "\n"
   );
-  log(`verdict: ${out.status} (agent=${agentKey})${out.summary ? " — " + out.summary : ""}`);
+  log(`verdict: ${out.status} (agent=${agentUsed})${out.summary ? " — " + out.summary : ""}`);
   if (out.status === "error") process.exitCode = 1;
 }
 
