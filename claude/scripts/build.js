@@ -212,10 +212,10 @@ function extractPromptText(entry) {
 
 // --- Unified transcript loader (single pass, mtime/size-cached) ---
 // ~/.claude/projects only ever grows, and used to get re-read from disk and
-// re-JSON.parsed in full, 4 separate times per build (once each in
-// collectRateLimitEpochs, deriveResetHours, readAllTranscripts,
-// buildWindowUsage) — so every build got slower as history accumulated,
-// without bound. This loader walks the tree once, parses each file once,
+// re-JSON.parsed in full, several separate times per build (once each in
+// deriveRateLimitContext, readAllTranscripts, buildWindowUsage) — so every
+// build got slower as history accumulated, without bound. This loader walks
+// the tree once, parses each file once,
 // and caches the extracted per-line records by (mtime, size) in
 // data/.build-cache.json. Session files are append-only and frozen once a
 // session ends, so on a typical build only the 1-2 currently-active
@@ -223,6 +223,7 @@ function extractPromptText(entry) {
 // with zero disk I/O. All downstream consumers below read from this shared
 // per-file record list instead of touching the filesystem themselves.
 const BUILD_CACHE_PATH = path.join(DATA_DIR, ".build-cache.json");
+const BUILD_CACHE_SCHEMA_VERSION = 2;
 
 // Extract only the fields downstream logic needs from one transcript line,
 // discarding the rest (message bodies, tool_use blocks, thinking, etc.) so
@@ -241,7 +242,11 @@ function extractRecord(entry) {
       if (m[2].toLowerCase() === "am" && h === 12) h = 0;
       resetHour = h;
     }
-    return { kind: "rate_limit", ts: entry.timestamp || null, resetHour };
+    // quotaLimits.resetsAt is the API's own exact reset epoch (seconds) for
+    // this specific hit — used as the precise end of the extra-credit window
+    // in deriveRateLimitContext(), instead of approximating it from resetHour.
+    const resetsAt = typeof entry.quotaLimits?.resetsAt === "number" ? entry.quotaLimits.resetsAt * 1000 : null;
+    return { kind: "rate_limit", ts: entry.timestamp || null, resetHour, resetsAt, rateLimitType: entry.quotaLimits?.rateLimitType || null };
   }
   if (isRealPrompt(entry)) {
     return { kind: "prompt", ts: entry.timestamp || null, uuid: entry.uuid || null, text: extractPromptText(entry) };
@@ -295,7 +300,7 @@ function loadTranscriptFiles() {
 
       const cached = cache[filePath];
       let records;
-      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      if (cached && cached.schemaVersion === BUILD_CACHE_SCHEMA_VERSION && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
         records = cached.records;
       } else {
         records = [];
@@ -309,7 +314,7 @@ function loadTranscriptFiles() {
           }
         } catch { continue; }
       }
-      nextCache[filePath] = { mtimeMs: stat.mtimeMs, size: stat.size, records };
+      nextCache[filePath] = { schemaVersion: BUILD_CACHE_SCHEMA_VERSION, mtimeMs: stat.mtimeMs, size: stat.size, records };
       files.push({ filePath, sessionId, projectName, records });
     }
   }
@@ -322,48 +327,46 @@ function loadTranscriptFiles() {
 // cheap regardless of history size, so no caching needed beyond the record
 // extraction above.
 function deriveRateLimitContext(files) {
-  const rateLimitEpochs = [];
-  const resetHours = new Set();
+  // rateLimitIntervals feeds isExtraCredit() below, which flags turns as paid
+  // extra credit. A hit's own quotaLimits.resetsAt is the API's exact reset
+  // time for that hit, so a turn falling in [hitTs, resetsAt) happened while
+  // the account's free quota was exhausted — any such turn that still
+  // succeeded had to be paid from purchased usage credits. Hits without a
+  // resetsAt (older transcripts, before the field existed) are skipped since
+  // there's no reliable window to attribute to them.
+  const raw = [];
   for (const f of files) {
     for (const r of f.records) {
       if (r.kind !== "rate_limit") continue;
-      if (r.ts) rateLimitEpochs.push(new Date(r.ts).getTime());
-      if (r.resetHour !== null && r.resetHour !== undefined) resetHours.add(r.resetHour);
+      if (r.ts && r.resetsAt) raw.push({ start: new Date(r.ts).getTime(), end: r.resetsAt });
     }
   }
-  rateLimitEpochs.sort((a, b) => a - b);
-  return { rateLimitEpochs, resetHours: [...resetHours].sort((a, b) => a - b) };
+  raw.sort((a, b) => a.start - b.start);
+  const rateLimitIntervals = [];
+  for (const h of raw) {
+    const last = rateLimitIntervals[rateLimitIntervals.length - 1];
+    if (last && h.start <= last.end) last.end = Math.max(last.end, h.end);
+    else rateLimitIntervals.push({ start: h.start, end: h.end });
+  }
+  return { rateLimitIntervals };
 }
 
-function readAllTranscripts(files, rateLimitEpochs) {
+function readAllTranscripts(files, rateLimitIntervals) {
   if (!files.length) return { sessions: {}, perDay: {}, perProject: {}, totals: zeroCounts(), prompts: [], extraTotals: zeroCounts() };
 
-  // For a given assistant turn epoch, check if it falls after a rate_limit hit
-  // within the same window. If so, it's extra credit usage.
-  // We cache window lookups since findWindowStart is somewhat expensive.
-  const windowStartCache = new Map();
-  function getWindowStart(epoch) {
-    // Quantize to minute-level for caching
-    const key = Math.floor(epoch / 60000);
-    if (windowStartCache.has(key)) return windowStartCache.get(key);
-    const ws = _findWindowStartForExtra(epoch);
-    windowStartCache.set(key, ws);
-    return ws;
-  }
-
+  // A turn is extra credit if it falls inside a [hit, resetsAt) interval —
+  // i.e. it happened while the account's free quota was known to be
+  // exhausted (see deriveRateLimitContext()).
   function isExtraCredit(turnEpoch) {
-    if (!rateLimitEpochs.length) return false;
-    const winStart = getWindowStart(turnEpoch);
-    // Is there a rate_limit hit in [winStart, turnEpoch)?
-    // Binary search for first rate_limit >= winStart
-    let lo = 0, hi = rateLimitEpochs.length;
-    while (lo < hi) {
+    if (!rateLimitIntervals.length) return false;
+    // Binary search for the last interval with start <= turnEpoch.
+    let lo = 0, hi = rateLimitIntervals.length - 1, idx = -1;
+    while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (rateLimitEpochs[mid] < winStart) lo = mid + 1;
-      else hi = mid;
+      if (rateLimitIntervals[mid].start <= turnEpoch) { idx = mid; lo = mid + 1; }
+      else hi = mid - 1;
     }
-    // lo is now the first rate_limit >= winStart
-    return lo < rateLimitEpochs.length && rateLimitEpochs[lo] < turnEpoch;
+    return idx !== -1 && turnEpoch < rateLimitIntervals[idx].end;
   }
 
   const sessions = {};
@@ -462,8 +465,8 @@ function readAllTranscripts(files, rateLimitEpochs) {
   return { sessions, perDay, perProject, totals, prompts, extraTotals, extraPerDay, extraPerProject };
 }
 
-function buildTokens(files, rateLimitEpochs) {
-  const data = readAllTranscripts(files, rateLimitEpochs);
+function buildTokens(files, rateLimitIntervals) {
+  const data = readAllTranscripts(files, rateLimitIntervals);
   const sessionList = Object.values(data.sessions)
     .sort((a, b) => (b.lastTs || "").localeCompare(a.lastTs || ""))
     .slice(0, 100);
@@ -523,38 +526,6 @@ function enrichHistory(history, prompts) {
     }
   }
   return { matched, unmatched };
-}
-
-// --- Rate-limit window helpers ---
-// Known reset hours — derived from rate_limit messages via
-// deriveRateLimitContext() and pushed in here once per build (see build())
-// before readAllTranscripts()/buildWindowUsage() consume them, instead of
-// each independently re-scanning transcripts for the same data.
-let _cachedResetHours = [];
-
-function setResetHours(hours) {
-  _cachedResetHours = hours;
-}
-
-function deriveResetHours() {
-  return _cachedResetHours;
-}
-
-function _findWindowStartForExtra(epoch) {
-  const resetHours = deriveResetHours();
-  if (!resetHours.length) return 0;
-  const la = toLADate(new Date(epoch).toISOString());
-  let startHour = resetHours[resetHours.length - 1];
-  let startDay = la.day, startMonth = la.month, startYear = la.year;
-  for (let i = resetHours.length - 1; i >= 0; i--) {
-    if (resetHours[i] <= la.hour) { startHour = resetHours[i]; break; }
-  }
-  if (startHour > la.hour) {
-    const yesterday = new Date(epoch - 86400000);
-    const yLA = toLADate(yesterday.toISOString());
-    startDay = yLA.day; startMonth = yLA.month; startYear = yLA.year;
-  }
-  return laEpoch(startYear, startMonth, startDay, startHour);
 }
 
 // --- Rate-limit / window usage detection ---
@@ -753,7 +724,7 @@ function buildWindowUsage(files, coworkSessions) {
     for (const r of f.records) {
       if (r.kind === "rate_limit") {
         if (!r.ts) continue;
-        rateLimitHits.push({ ts: r.ts, epoch: new Date(r.ts).getTime(), resetHour: r.resetHour });
+        rateLimitHits.push({ ts: r.ts, epoch: new Date(r.ts).getTime(), resetHour: r.resetHour, resetsAt: r.resetsAt, rateLimitType: r.rateLimitType || null });
       } else if (r.kind === "assistant") {
         if (!r.ts) continue;
         usageEntries.push({ ts: r.ts, epoch: new Date(r.ts).getTime(), cost: r.cost });
@@ -839,6 +810,9 @@ function buildWindowUsage(files, coworkSessions) {
   const currentWindowStart = currentWin ? currentWin.startEpoch : now;
   const currentUsage = isCurrentActive ? currentWin.usage : 0;
   const currentIsExtra = rateLimitHits.some(h => h.epoch >= currentWindowStart && h.epoch < now);
+  const activeWeeklyRateLimit = rateLimitHits
+    .filter(h => h.rateLimitType === "seven_day" && h.resetsAt && h.epoch <= now && now < h.resetsAt)
+    .sort((a, b) => b.resetsAt - a.resetsAt)[0] || null;
 
   // --- Daily / Weekly / Monthly ceilings ---
   // Helper: compute median of a number array
@@ -987,6 +961,7 @@ function buildWindowUsage(files, coworkSessions) {
       dataPoints: weeklyCeilingValues.length,
       week: currentWeek,
       weekDays,
+      rateLimitedUntilEpoch: activeWeeklyRateLimit ? Math.floor(activeWeeklyRateLimit.resetsAt / 1000) : null,
     },
     // Monthly
     monthly: {
@@ -1165,14 +1140,19 @@ function buildMenubarData(wu, extraTotals, extraPurchasedSeed, options = {}) {
       detail: wu.windowEndEpoch ? formatResetDetail(Math.floor(wu.windowEndEpoch / 1000)) : null,
       isRemaining: false,
     } : null;
-    const weeklyMetric = typeof sevenDayUsedPct === "number" ? {
-      usage: sevenDayUsedPct,
+    const weeklyRateLimitedUntil = Number.isInteger(wu?.weekly?.rateLimitedUntilEpoch) && wu.weekly.rateLimitedUntilEpoch > nowSec
+      ? wu.weekly.rateLimitedUntilEpoch
+      : null;
+    const effectiveWeeklyResetEpoch = weeklyRateLimitedUntil || weeklyResetEpoch;
+    const weeklyUsedPct = weeklyRateLimitedUntil ? 100 : sevenDayUsedPct;
+    const weeklyMetric = typeof weeklyUsedPct === "number" ? {
+      usage: weeklyUsedPct,
       ceiling: 100,
-      pct: +Math.min(sevenDayUsedPct / 100, 1).toFixed(4),
-      usageDisplay: `${Math.round(sevenDayUsedPct)}% used`,
+      pct: +Math.min(weeklyUsedPct / 100, 1).toFixed(4),
+      usageDisplay: `${Math.round(weeklyUsedPct)}% used`,
       ceilingDisplay: null,
-      detail: formatResetDetail(weeklyResetEpoch),
-      endEpoch: weeklyResetEpoch,
+      detail: formatResetDetail(effectiveWeeklyResetEpoch),
+      endEpoch: effectiveWeeklyResetEpoch,
       isRemaining: false,
     } : wu?.weekly ? {
       usage: +(wu.weekly.usage || 0).toFixed(4),
@@ -1184,9 +1164,9 @@ function buildMenubarData(wu, extraTotals, extraPurchasedSeed, options = {}) {
     } : null;
     const todayDate = wu?.daily?.date || laDateStrFromEpochSeconds(nowSec);
     const weeklyCycle = todayDate
-      ? buildWeeklyCycleFromReset(todayDate, weeklyResetEpoch, nowSec)
+      ? buildWeeklyCycleFromReset(todayDate, effectiveWeeklyResetEpoch, nowSec)
       : null;
-    const weeklySpark = buildWeeklySpark(wu, weeklyResetEpoch, nowSec);
+    const weeklySpark = buildWeeklySpark(wu, effectiveWeeklyResetEpoch, nowSec);
     return {
       updatedAt: new Date().toISOString(),
       title: "Claude",
@@ -1248,9 +1228,8 @@ function build(argv = process.argv.slice(2)) {
   // mtime/size across builds — see loadTranscriptFiles().
   const transcriptFiles = loadTranscriptFiles();
   const rateLimitContext = deriveRateLimitContext(transcriptFiles);
-  setResetHours(rateLimitContext.resetHours);
 
-  const tokens = buildTokens(transcriptFiles, rateLimitContext.rateLimitEpochs);
+  const tokens = buildTokens(transcriptFiles, rateLimitContext.rateLimitIntervals);
   // Cowork sessions — read once, used for window detection + data merging
   const coworkSessions = readCoworkSessions();
   const windowUsage = buildWindowUsage(transcriptFiles, coworkSessions);
@@ -1354,6 +1333,7 @@ if (typeof module !== "undefined" && module.exports && require.main !== module) 
     isRealPrompt, extractPromptText, enrichHistory, readJsonl, toLADate,
     applyUsageConfig, buildMenubarData,
     buildModelAlert,
+    extractRecord, deriveRateLimitContext,
   };
 } else {
   build();

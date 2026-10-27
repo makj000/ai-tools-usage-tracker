@@ -12,6 +12,7 @@ const {
   getPricing, calcCost, zeroCounts, addCounts, slugToPath,
   isRealPrompt, extractPromptText, enrichHistory, readJsonl,
   buildMenubarData, applyUsageConfig, buildModelAlert,
+  extractRecord, deriveRateLimitContext,
 } = require("../scripts/build.js");
 
 let passed = 0;
@@ -408,6 +409,28 @@ test("keeps reset times when 5h and weekly windows have usage", () => {
   assert.strictEqual(data.extraPurchased, 20);
 });
 
+test("active weekly rate-limit hit overrides lower cached weekly percentage", () => {
+  const nowSec = Math.floor(Date.parse("2026-09-25T17:25:33.000Z") / 1000);
+  const weeklyReset = Math.floor(Date.parse("2026-09-26T07:00:00.000Z") / 1000);
+  const data = buildMenubarData({
+    weekly: {
+      usage: 123,
+      ceiling: 123,
+      pct: 1,
+      rateLimitedUntilEpoch: weeklyReset,
+    },
+  }, { cost: 0 }, null, {
+    nowSec,
+    rateLimits: {
+      seven_day: { used_percentage: 22, resets_at: weeklyReset },
+    },
+  });
+
+  assert.strictEqual(data.secondary.usageDisplay, "100% used");
+  assert.strictEqual(data.secondary.pct, 1);
+  assert.strictEqual(data.secondary.endEpoch, weeklyReset);
+});
+
 test("ignores future 5h cache when local window proves it is stale", () => {
   const nowSec = Math.floor(Date.parse("2026-08-26T23:07:00.000Z") / 1000);
   const localStartSec = Math.floor(Date.parse("2026-08-26T23:00:00.000Z") / 1000);
@@ -455,6 +478,106 @@ test("omits usageCreditsBalance and usageCreditsUrl when unset", () => {
   const data = buildMenubarData(null, { cost: 0 }, null, { nowSec: 1_000_000 });
   assert.strictEqual(data.usageCreditsBalance, null);
   assert.strictEqual(data.usageCreditsUrl, null);
+});
+
+test("applyUsageConfig: explicit windowLimitSeed overrides the plan-table default", () => {
+  // Regression: PLAN_CEILINGS["pro"].window is a hardcoded, possibly-stale
+  // constant. An explicit windowLimitSeed in config.json must win over it.
+  const config = { plan: "pro", windowLimitSeed: 80.13 };
+  const windowUsage = {
+    medianCeiling: 19.74,
+    currentUsage: 30.45,
+    todayWindows: [{ usage: 30.45, ceiling: 19.74, pct: 1.5 }],
+  };
+  applyUsageConfig(config, windowUsage, { extraTotals: { cost: 0 } });
+
+  assert.strictEqual(windowUsage.medianCeiling, 80.13);
+  assert.strictEqual(windowUsage.pctUsed, 30.45 / 80.13);
+  assert.strictEqual(windowUsage.todayWindows[0].ceiling, 80.13);
+  assert.strictEqual(windowUsage.todayWindows[0].pct, 30.45 / 80.13);
+});
+
+test("applyUsageConfig: falls back to plan-table window ceiling when unset", () => {
+  const config = { plan: "pro" };
+  const windowUsage = { medianCeiling: 5, currentUsage: 10 };
+  applyUsageConfig(config, windowUsage, { extraTotals: { cost: 0 } });
+
+  assert.strictEqual(config.windowLimitSeed, 19.74);
+  assert.strictEqual(windowUsage.medianCeiling, 19.74);
+});
+
+// ---- extractRecord / deriveRateLimitContext (rate-limit extra-credit detection) ----
+console.log("\nextractRecord: rate_limit resetsAt");
+
+function rateLimitEntry({ resetsAt, rateLimitType, timestamp = "2026-09-01T20:08:01.201Z", resetText = "resets 9pm" } = {}) {
+  return {
+    error: "rate_limit",
+    timestamp,
+    message: { content: [{ type: "text", text: `You've hit your session limit · ${resetText}` }] },
+    quotaLimits: { status: "rejected", isUsingOverage: false, resetsAt, rateLimitType },
+  };
+}
+
+test("converts quotaLimits.resetsAt (epoch seconds) to epoch ms", () => {
+  // Regression: extractRecord used to discard the exact reset time entirely
+  // and only keep a coarse resetHour parsed from message text, which forced
+  // isExtraCredit() to approximate window boundaries via a global "nearest
+  // known hour" bucket. That bucket could run well past the real reset,
+  // misclassifying ordinary post-reset usage as paid extra credit.
+  const rec = extractRecord(rateLimitEntry({ resetsAt: 1788324600 }));
+  assert.strictEqual(rec.kind, "rate_limit");
+  assert.strictEqual(rec.resetsAt, 1788324600000);
+});
+
+test("keeps quotaLimits.rateLimitType for active weekly-limit detection", () => {
+  const rec = extractRecord(rateLimitEntry({ resetsAt: 1788324600, rateLimitType: "seven_day" }));
+  assert.strictEqual(rec.rateLimitType, "seven_day");
+});
+
+test("resetsAt is null when quotaLimits is absent", () => {
+  const entry = rateLimitEntry({ resetsAt: 1788324600 });
+  delete entry.quotaLimits;
+  const rec = extractRecord(entry);
+  assert.strictEqual(rec.resetsAt, null);
+});
+
+console.log("\nderiveRateLimitContext");
+
+test("builds a [hit, resetsAt) interval for a single rate-limit hit", () => {
+  const files = [{ records: [extractRecord(rateLimitEntry({ timestamp: "2026-09-01T20:08:01.201Z", resetsAt: 1788324600 }))] }];
+  const ctx = deriveRateLimitContext(files);
+  assert.strictEqual(ctx.rateLimitIntervals.length, 1);
+  assert.strictEqual(ctx.rateLimitIntervals[0].start, new Date("2026-09-01T20:08:01.201Z").getTime());
+  assert.strictEqual(ctx.rateLimitIntervals[0].end, 1788324600000);
+});
+
+test("merges overlapping hits (repeated retries in the same window) into one interval", () => {
+  const files = [{
+    records: [
+      extractRecord(rateLimitEntry({ timestamp: "2026-09-01T20:00:00.000Z", resetsAt: 1788320000 })),
+      extractRecord(rateLimitEntry({ timestamp: "2026-09-01T20:05:00.000Z", resetsAt: 1788324600 })),
+    ],
+  }];
+  const ctx = deriveRateLimitContext(files);
+  assert.strictEqual(ctx.rateLimitIntervals.length, 1);
+  assert.strictEqual(ctx.rateLimitIntervals[0].end, 1788324600000);
+});
+
+test("keeps non-overlapping hits as separate intervals", () => {
+  const files = [{
+    records: [
+      extractRecord(rateLimitEntry({ timestamp: "2026-09-01T01:00:00.000Z", resetsAt: 1788238800 })), // resets 2026-09-01T05:00:00Z
+      extractRecord(rateLimitEntry({ timestamp: "2026-09-02T01:00:00.000Z", resetsAt: 1788325200 })), // resets 2026-09-02T05:00:00Z
+    ],
+  }];
+  const ctx = deriveRateLimitContext(files);
+  assert.strictEqual(ctx.rateLimitIntervals.length, 2);
+});
+
+test("skips hits with no resetsAt (older transcripts)", () => {
+  const files = [{ records: [extractRecord(rateLimitEntry({ resetsAt: undefined }))] }];
+  const ctx = deriveRateLimitContext(files);
+  assert.deepStrictEqual(ctx.rateLimitIntervals, []);
 });
 
 // ---- Summary ----
