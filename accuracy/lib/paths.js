@@ -16,6 +16,7 @@ const LATEST_PATH = path.join(SNAPSHOTS_DIR, "latest.json");
 // Per-provider home dirs the Swift menu bar reads from (main.swift:552-557).
 const CLAUDE_DIR = path.join(os.homedir(), ".claude");
 const CODEX_DIR = path.join(os.homedir(), ".codex");
+const CREDITS_PATH = path.join(CLAUDE_DIR, "claude-credits.json");
 
 // Providers the inspector tracks. `usagePageURL` mirrors menubar/Sources/main.swift.
 // `menubarJson` is the file the menu bar reads (the "data to show"); the inspector
@@ -73,6 +74,7 @@ module.exports = {
   HISTORY_PATH,
   PROMPT_PATH,
   LATEST_PATH,
+  CREDITS_PATH,
   CLAUDE_DIR,
   CODEX_DIR,
   PROVIDERS,

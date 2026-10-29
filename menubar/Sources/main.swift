@@ -23,6 +23,21 @@ struct AppVersion {
     }
 }
 
+struct CreditsStatus: Codable {
+    let usage: Section?
+    let api: Section?
+
+    struct Section: Codable {
+        let balance: Double?
+        let spent: Double?
+        let monthlyLimit: Double?
+        let autoReload: String?
+        let enabled: Bool?
+        let asOf: String?
+        let status: String?
+    }
+}
+
 struct MenubarData: Codable {
     let updatedAt: String?
     let title: String?
@@ -535,6 +550,7 @@ final class ProviderStatusController {
     let apiCreditURL: URL?
     let apiBillingURL: URL?
     let accuracyURL: URL?
+    let creditsURL: URL?
 
     private let openTitle: String
     private let sectionTitle: String
@@ -552,12 +568,15 @@ final class ProviderStatusController {
     private var apiCreditMenuItem: NSMenuItem?
     private var apiBillingMenuItem: NSMenuItem?
     private var subscriptionSwitchMenuItem: NSMenuItem?
+    private var creditMenuItems: [NSMenuItem] = []
+    private var currentCredits: CreditsStatus?
+    private weak var target: AppDelegate?
     private var openMenuItem: NSMenuItem!
     private var lastReportPath: String?
     private var lastUsageCreditsURL: URL?
     private var currentData: MenubarData?
 
-    init(dataURL: URL, weeklyResetCacheURL: URL? = nil, openTitle: String, sectionTitle: String, fallbackBuildCommand: String, theme: ProviderTheme, usagePageURL: URL? = nil, apiCreditURL: URL? = nil, apiBillingURL: URL? = nil, accuracyURL: URL? = nil, primaryDisplayLabel: String? = "5 hour", secondaryDisplayLabel: String = "weekly") {
+    init(dataURL: URL, weeklyResetCacheURL: URL? = nil, openTitle: String, sectionTitle: String, fallbackBuildCommand: String, theme: ProviderTheme, usagePageURL: URL? = nil, apiCreditURL: URL? = nil, apiBillingURL: URL? = nil, accuracyURL: URL? = nil, creditsURL: URL? = nil, primaryDisplayLabel: String? = "5 hour", secondaryDisplayLabel: String = "weekly") {
         self.dataURL = dataURL
         self.weeklyResetCacheURL = weeklyResetCacheURL
         self.openTitle = openTitle
@@ -570,9 +589,11 @@ final class ProviderStatusController {
         self.apiCreditURL = apiCreditURL
         self.apiBillingURL = apiBillingURL
         self.accuracyURL = accuracyURL
+        self.creditsURL = creditsURL
     }
 
     func install(into menu: NSMenu, target: AppDelegate) {
+        self.target = target
         menu.addItem(makeSectionHeaderItem(title: sectionTitle))
 
         // Metric lines are clickable — clicking a stat opens the provider's
@@ -623,18 +644,29 @@ final class ProviderStatusController {
             menu.addItem(checkNow)
         }
 
-        let ecItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        ecItem.isEnabled = false
-        ecItem.isHidden = true
-        extraCreditMenuItem = ecItem
-        menu.addItem(ecItem)
+        if creditsURL != nil {
+            for tag in 0..<Self.creditRows.count {
+                let item = NSMenuItem(title: "", action: #selector(AppDelegate.openCreditLinkFromMenuItem(_:)), keyEquivalent: "")
+                item.target = target
+                item.representedObject = self
+                item.tag = tag
+                creditMenuItems.append(item)
+                menu.addItem(item)
+            }
+        } else {
+            let ecItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            ecItem.isEnabled = false
+            ecItem.isHidden = true
+            extraCreditMenuItem = ecItem
+            menu.addItem(ecItem)
 
-        let ucItem = NSMenuItem(title: "", action: #selector(AppDelegate.openUsageCreditsFromMenuItem(_:)), keyEquivalent: "")
-        ucItem.target = target
-        ucItem.representedObject = self
-        ucItem.isHidden = true
-        usageCreditsMenuItem = ucItem
-        menu.addItem(ucItem)
+            let ucItem = NSMenuItem(title: "", action: #selector(AppDelegate.openUsageCreditsFromMenuItem(_:)), keyEquivalent: "")
+            ucItem.target = target
+            ucItem.representedObject = self
+            ucItem.isHidden = true
+            usageCreditsMenuItem = ucItem
+            menu.addItem(ucItem)
+        }
 
         if sectionTitle == "Claude" {
             let item = NSMenuItem(title: "    switch from api to subscription: rm ~/.config/anthropic/credentials/default.json then do claude logout", action: nil, keyEquivalent: "")
@@ -700,6 +732,38 @@ final class ProviderStatusController {
         NSWorkspace.shared.open(apiBillingURL)
     }
 
+    enum CreditRow {
+        case link(String)
+        case toggleUsageSwitch
+        case setUsageCap
+        case setApiCap
+    }
+
+    // One entry per credit row, in menu order; the rows' titles are built in refreshCredits().
+    static let creditRows: [CreditRow] = [
+        .link("https://claude.ai/settings/usage"),
+        .toggleUsageSwitch,
+        .setUsageCap,
+        .link("https://claude.ai/settings/usage"),
+        .link("https://platform.claude.com/settings/billing"),
+        .link("https://platform.claude.com/settings/billing"),
+        .setApiCap,
+    ]
+
+    func creditRowTapped(tag: Int) {
+        guard tag >= 0, tag < Self.creditRows.count else { return }
+        switch Self.creditRows[tag] {
+        case .link(let urlString):
+            if let url = URL(string: urlString) { NSWorkspace.shared.open(url) }
+        case .toggleUsageSwitch:
+            target?.changeCredits(.toggleUsageSwitch, credits: currentCredits)
+        case .setUsageCap:
+            target?.changeCredits(.setUsageCap, credits: currentCredits)
+        case .setApiCap:
+            target?.changeCredits(.setApiCap, credits: currentCredits)
+        }
+    }
+
     func openUsageCredits() {
         guard let lastUsageCreditsURL else { return }
         NSWorkspace.shared.open(lastUsageCreditsURL)
@@ -719,8 +783,67 @@ final class ProviderStatusController {
         }
     }
 
+    private static func creditsBalanceTitle(_ name: String, _ section: CreditsStatus.Section?) -> String {
+        guard let section, let balance = section.balance else {
+            let reason = section?.status == "login" ? "sign-in needed" : "not read yet"
+            return "\(name): balance unavailable (\(reason))"
+        }
+        var title = "\(name): $\(String(format: "%.2f", balance)) left"
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let asOf = section.asOf, let date = iso.date(from: asOf) {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "MMM d, h:mm a"
+            title += " (as of \(formatter.string(from: date)))"
+        }
+        if section.status != nil, section.status != "ok" { title += " [stale]" }
+        return title
+    }
+
+    func refreshCredits() {
+        guard creditMenuItems.count == Self.creditRows.count else { return }
+        let status = creditsURL
+            .flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode(CreditsStatus.self, from: $0) }
+        let usage = status?.usage
+        currentCredits = status
+        var cap = "    Monthly cap: click to change"
+        if let limit = usage?.monthlyLimit {
+            cap = "    Monthly cap $\(String(format: "%.0f", limit))"
+            if let spent = usage?.spent {
+                cap += ", $\(String(format: "%.2f", spent)) spent"
+                if spent >= limit { cap += " (cap reached)" }
+            }
+            if let auto = usage?.autoReload { cap += ", auto-reload \(auto)" }
+            cap += " - click to change"
+        }
+        var apiCap = "    API monthly cap: click to change"
+        if let limit = status?.api?.monthlyLimit {
+            apiCap = "    API monthly cap $\(String(format: "%.0f", limit))"
+            if let spent = status?.api?.spent { apiCap += ", $\(String(format: "%.2f", spent)) spent" }
+            apiCap += " - click to change"
+        }
+        let switchTitle: String
+        switch usage?.enabled {
+        case .some(true): switchTitle = "    Use past plan limit: ON - click to turn OFF"
+        case .some(false): switchTitle = "    Use past plan limit: OFF - click to turn ON"
+        case .none: switchTitle = "    Use past plan limit: unknown"
+        }
+        let titles = [
+            Self.creditsBalanceTitle("Usage credits", usage),
+            switchTitle,
+            cap,
+            "    Top up usage credits",
+            Self.creditsBalanceTitle("API credits", status?.api),
+            "    Top up API credits",
+            apiCap,
+        ]
+        for (item, title) in zip(creditMenuItems, titles) { item.title = title }
+    }
+
     func refresh() {
         refreshAccuracy()
+        refreshCredits()
         guard let jsonData = try? Data(contentsOf: dataURL),
               let data = try? JSONDecoder().decode(MenubarData.self, from: jsonData) else {
             currentData = nil
@@ -942,6 +1065,10 @@ final class ProviderStatusController {
         appendMenuItem(modelAlertMenuItem, to: &sideRows, tint: NSColor.systemRed)
         appendMenuItem(apiCreditMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openApiCredit() }
         appendMenuItem(apiBillingMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openApiBilling() }
+        for item in creditMenuItems {
+            let tag = item.tag
+            appendMenuItem(item, to: &sideRows, tint: theme.tint) { [weak self] in self?.creditRowTapped(tag: tag) }
+        }
 
         if let sparkModel = weeklySparkModel() {
             rows.append(.weeklySparkWithSide(sparkModel, sideRows))
@@ -2103,6 +2230,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private static let codexBuildScriptURL = repoRootURL.appendingPathComponent("codex/scripts/build.js")
     private static let claudeAccuracyURL = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent(".claude/claude-accuracy.json")
+    private static let claudeCreditsURL = URL(fileURLWithPath: NSHomeDirectory())
+        .appendingPathComponent(".claude/claude-credits.json")
     private static let codexAccuracyURL = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent(".codex/codex-accuracy.json")
     private static let deepseekDataURL = URL(fileURLWithPath: NSHomeDirectory())
@@ -2139,9 +2268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     tint: NSColor(calibratedRed: 0.78, green: 0.32, blue: 0.08, alpha: 0.82)
                 ),
                 usagePageURL: URL(string: "https://claude.ai/settings/usage"),
-                apiCreditURL: URL(string: "https://platform.claude.com/dashboard"),
-                apiBillingURL: URL(string: "https://platform.claude.com/settings/billing"),
-                accuracyURL: Self.claudeAccuracyURL
+                accuracyURL: Self.claudeAccuracyURL,
+                creditsURL: Self.claudeCreditsURL
             ),
             ProviderStatusController(
                 dataURL: Self.codexDataURL,
@@ -2599,6 +2727,109 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc func openApiCreditFromMenuItem(_ sender: NSMenuItem) {
         guard let controller = sender.representedObject as? ProviderStatusController else { return }
         controller.openApiCredit()
+    }
+
+    @objc func openCreditLinkFromMenuItem(_ sender: NSMenuItem) {
+        guard let controller = sender.representedObject as? ProviderStatusController else { return }
+        controller.creditRowTapped(tag: sender.tag)
+    }
+
+    // MARK: - Credit controls
+
+    private static let creditsControlScriptURL = repoRootURL.appendingPathComponent("accuracy/run_credits_control.sh")
+    private var creditsControlInFlight = false
+
+    func changeCredits(_ row: ProviderStatusController.CreditRow, credits: CreditsStatus?) {
+        guard !creditsControlInFlight else { return }
+        switch row {
+        case .toggleUsageSwitch:
+            let turnOn = !(credits?.usage?.enabled ?? false)
+            let balance = credits?.usage?.balance.map { String(format: "$%.2f", $0) } ?? "your usage credits"
+            let message = turnOn
+                ? "Claude will keep working past a plan limit and spend \(balance), up to the monthly cap. Applies immediately on claude.ai."
+                : "Claude will stop at a plan limit instead of spending usage credits. Applies immediately on claude.ai."
+            guard confirmCreditsChange(title: turnOn ? "Turn ON usage credits?" : "Turn OFF usage credits?", message: message, button: turnOn ? "Turn ON" : "Turn OFF") else { return }
+            runCreditsControl(["usage-switch", turnOn ? "on" : "off"])
+        case .setUsageCap:
+            guard let amount = promptForDollars(title: "Usage credits monthly cap", message: "Maximum usage credits spent per month past plan limits. Applies immediately on claude.ai.", current: credits?.usage?.monthlyLimit) else { return }
+            runCreditsControl(["usage-cap", amount])
+        case .setApiCap:
+            guard let amount = promptForDollars(title: "API monthly spend cap", message: "Organization-wide monthly API spend limit in the Claude Console.", current: credits?.api?.monthlyLimit) else { return }
+            runCreditsControl(["api-cap", amount])
+        case .link:
+            break
+        }
+    }
+
+    private func confirmCreditsChange(title: String, message: String, button: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func promptForDollars(title: String, message: String, current: Double?) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "Change")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 160, height: 24))
+        field.placeholderString = "dollars, e.g. 25"
+        if let current { field.stringValue = String(format: "%.0f", current) }
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let text = field.stringValue.trimmingCharacters(in: CharacterSet(charactersIn: "$ ").union(.whitespacesAndNewlines))
+        guard let value = Double(text), value > 0 else {
+            showCreditsError("Enter a positive dollar amount.")
+            return nil
+        }
+        return text
+    }
+
+    private func showCreditsError(_ message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Could not change credit settings"
+        alert.informativeText = message
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    private func runCreditsControl(_ arguments: [String]) {
+        guard FileManager.default.fileExists(atPath: Self.creditsControlScriptURL.path) else { return }
+        creditsControlInFlight = true
+        buildQueue.async { [weak self] in
+            guard let self else { return }
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            task.arguments = [Self.creditsControlScriptURL.path] + arguments
+            task.currentDirectoryURL = Self.repoRootURL
+            let errorPipe = Pipe()
+            task.standardOutput = FileHandle.nullDevice
+            task.standardError = errorPipe
+            var failure: String?
+            do {
+                try task.run()
+                task.waitUntilExit()
+                if task.terminationStatus != 0 {
+                    let output = String(data: errorPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                    failure = String(output.suffix(400))
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.creditsControlInFlight = false
+                self?.refreshFromDataFiles()
+                if let failure { self?.showCreditsError(failure) }
+            }
+        }
     }
 
     @objc func openUsageCreditsFromMenuItem(_ sender: NSMenuItem) {

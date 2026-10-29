@@ -24,6 +24,10 @@ fi
 
 mkdir -p "$ROOT/logs"
 
+# Credit balances are cheap and go stale quickly, so refresh them on every
+# hourly fire, ahead of the adaptive gate below.
+(cd "$ACC" && "$NODE_BIN" credits.js >>"$ROOT/logs/credits.log" 2>&1) || true
+
 FORCE=0
 [[ "${1:-}" == "--force" ]] && FORCE=1
 

@@ -240,4 +240,8 @@ async function main() {
   fs.writeFileSync(LATEST_PATH, JSON.stringify(latest, null, 2));
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+module.exports = { getContext, readBodyText, looksLikeLoginWall };
+
+if (require.main === module) {
+  main().catch((e) => { console.error(e); process.exit(1); });
+}
