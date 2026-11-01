@@ -131,7 +131,7 @@ cp claude/data/config.example.json claude/data/config.json
 
 The menu-bar numbers are *estimates* derived from local transcripts. The `accuracy/`
 subsystem periodically checks them against the **official** usage pages
-(`claude.ai/settings/usage`, `chatgpt.com/codex/settings/usage`) and auto-corrects drift.
+(`claude.ai/settings/usage`, `chatgpt.com/settings/usage?tab=overview`) and auto-corrects drift.
 
 How it works:
 

@@ -1055,10 +1055,14 @@ final class ProviderStatusController {
         // filling the space the chart itself doesn't need there.
         var sideRows: [HoverRow] = []
         appendMenuItem(tertiaryMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openDashboard() }
+        let linksStart = sideRows.count
         appendMenuItem(openMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openDashboard() }
         appendMenuItem(openUsageMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsagePage() }
+        mergeIntoLine(&sideRows, from: linksStart)
+        let accuracyStart = sideRows.count
         appendMenuItem(accuracyMenuItem, to: &sideRows, tint: theme.tint)
         appendMenuItem(accuracyCheckMenuItem, to: &sideRows, tint: theme.tint) { [weak target, weak self] in target?.runAccuracyCheck(for: self) }
+        mergeIntoLine(&sideRows, from: accuracyStart)
         appendMenuItem(extraCreditMenuItem, to: &sideRows, tint: theme.tint)
         appendMenuItem(usageCreditsMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsageCredits() }
         appendMenuItem(subscriptionSwitchMenuItem, to: &sideRows, tint: theme.tint)
@@ -1070,13 +1074,26 @@ final class ProviderStatusController {
             appendMenuItem(item, to: &sideRows, tint: theme.tint) { [weak self] in self?.creditRowTapped(tag: tag) }
         }
 
+        // Left column: header + the menu-style rows. Right column: the
+        // headline usage row above the chart (or the weekly row when there
+        // is no chart data yet).
+        var rightRows = Array(rows.dropFirst())
         if let sparkModel = weeklySparkModel() {
-            rows.append(.weeklySparkWithSide(sparkModel, sideRows))
+            rightRows.append(.weeklySpark(sparkModel))
         } else {
-            appendMenuItem(secondaryMenuItem, to: &rows, tint: theme.tint) { [weak self] in self?.openDashboard() }
-            rows.append(contentsOf: sideRows)
+            appendMenuItem(secondaryMenuItem, to: &rightRows, tint: theme.tint) { [weak self] in self?.openDashboard() }
         }
-        return rows
+        return [.columns(left: [rows[0]] + sideRows, right: rightRows)]
+    }
+
+    // Collapses the rows appended since `start` into one side-by-side line,
+    // but only when both rows actually exist — a hidden menu item must not
+    // leave a one-element line behind.
+    private func mergeIntoLine(_ rows: inout [HoverRow], from start: Int) {
+        guard rows.count - start == 2 else { return }
+        let pair = Array(rows[start...])
+        rows.removeSubrange(start...)
+        rows.append(.line(pair))
     }
 
     func activeModelAlertNotification() -> (key: String, title: String, body: String)? {
@@ -1362,11 +1379,13 @@ enum HoverRow {
     case button(title: String, tint: NSColor?, action: () -> Void)
     case metric(HoverMetricRow)
     case slider(label: String, value: Double, minValue: Double, maxValue: Double, onChange: (CGFloat) -> Void)
-    // The chart paired with the rows that would otherwise stack below it —
-    // rendered side by side so those rows fill the space the chart doesn't
-    // use on its left, instead of leaving it blank.
-    case weeklySparkWithSide(WeeklySparkModel, [HoverRow])
-    case deepseekSparkWithSide(DeepSeekSparkModel, [HoverRow])
+    case weeklySpark(WeeklySparkModel)
+    case deepseekSpark(DeepSeekSparkModel)
+    // Rows placed side by side on one line, each at its natural width.
+    case line([HoverRow])
+    // One provider section: a left and a right column, top-aligned, so the
+    // chart sits beside the rows it belongs to.
+    case columns(left: [HoverRow], right: [HoverRow])
     case separator
 }
 
@@ -1397,7 +1416,7 @@ final class HoverSeparatorView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 420, height: 1)
+        NSSize(width: frame.width, height: 1)
     }
 }
 
@@ -1443,7 +1462,13 @@ final class HoverTextLineView: NSView {
     private static let normalFont = NSFont.systemFont(ofSize: 12)
     private static let headerFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
 
+    private let label: NSTextField
+    private let isHeader: Bool
+    private var contentWidth: CGFloat = 420
+
     init(text: String, isHeader: Bool = false, tint: NSColor? = nil) {
+        self.label = makeSelectableLabel(text)
+        self.isHeader = isHeader
         super.init(frame: NSRect(x: 0, y: 0, width: 420, height: 20))
 
         if isHeader, let tint {
@@ -1454,7 +1479,6 @@ final class HoverTextLineView: NSView {
             addSubview(stripe)
         }
 
-        let label = makeSelectableLabel(text)
         label.font = isHeader ? Self.headerFont : Self.normalFont
         label.textColor = isHeader ? (tint ?? .labelColor) : (tint ?? .secondaryLabelColor)
         label.lineBreakMode = .byTruncatingTail
@@ -1466,8 +1490,17 @@ final class HoverTextLineView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // Shrinks the row to its text so several rows can sit side by side.
+    func fitToContent() {
+        let textWidth = ceil(label.attributedStringValue.size().width) + 6
+        contentWidth = textWidth + (isHeader ? 10 : 0)
+        label.frame.size.width = textWidth
+        frame.size.width = contentWidth
+        invalidateIntrinsicContentSize()
+    }
+
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 420, height: 20)
+        NSSize(width: contentWidth, height: 20)
     }
 }
 
@@ -1524,6 +1557,7 @@ final class HoverSliderLineView: NSView {
 final class HoverButtonLineView: NSView {
     private let handler: () -> Void
     private let label: NSTextField
+    private var contentWidth: CGFloat = 420
 
     // Underlined so clickable rows read as links at a glance — color alone
     // doesn't distinguish them once a provider tint is applied to both
@@ -1548,8 +1582,16 @@ final class HoverButtonLineView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // Shrinks the row to its text so several rows can sit side by side.
+    func fitToContent() {
+        contentWidth = ceil(label.attributedStringValue.size().width) + 6
+        label.frame.size.width = contentWidth
+        frame.size.width = contentWidth
+        invalidateIntrinsicContentSize()
+    }
+
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 420, height: 20)
+        NSSize(width: contentWidth, height: 20)
     }
 
     override func resetCursorRects() {
@@ -1571,10 +1613,13 @@ final class HoverButtonLineView: NSView {
 final class WeeklySparkView: NSView {
     // Just the chart + its caption now — the menu-style rows that used to
     // stack below it live in a sibling view to the left instead (see
-    // .weeklySparkWithSide in UsageHoverViewController), so there's no
+    // .columns in UsageHoverViewController), so there's no
     // internal left/right split here anymore.
     static let contentWidth: CGFloat = 380
-    static let totalHeight: CGFloat = 156
+    // The weekly headline + sub-line sit above the chart (under the 5 hour
+    // row), so everything below captionHeight is the chart and its legend.
+    static let captionHeight: CGFloat = 38
+    static let totalHeight: CGFloat = 142
 
     private let model: WeeklySparkModel
     private let headlineLabel = makeSelectableLabel("")
@@ -1613,14 +1658,14 @@ final class WeeklySparkView: NSView {
         headlineLabel.font = .boldSystemFont(ofSize: 12)
         headlineLabel.textColor = caption.headlineColor
         headlineLabel.lineBreakMode = .byTruncatingTail
-        headlineLabel.frame = NSRect(x: 0, y: 86, width: Self.contentWidth, height: 22)
+        headlineLabel.frame = NSRect(x: 0, y: 0, width: Self.contentWidth, height: 20)
         addSubview(headlineLabel)
 
         subLabel.stringValue = caption.sub
         subLabel.font = .systemFont(ofSize: 9.5)
         subLabel.textColor = .secondaryLabelColor
         subLabel.lineBreakMode = .byTruncatingTail
-        subLabel.frame = NSRect(x: 0, y: 108, width: Self.contentWidth, height: 28)
+        subLabel.frame = NSRect(x: 0, y: 20, width: Self.contentWidth, height: 16)
         addSubview(subLabel)
     }
 
@@ -1720,6 +1765,7 @@ final class WeeklySparkView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.cgContext.translateBy(x: 0, y: Self.captionHeight)
         // Dynamic system colors throughout (not fixed dark/light values) — the
         // popover follows the OS appearance, so a hardcoded dark-chrome
         // palette would wash out under a light appearance.
@@ -1844,12 +1890,9 @@ final class WeeklySparkView: NSView {
             }
         }
 
-        // Caption block sits under the graph (right column), not on the left —
-        // it's about the chart, so it stays visually grouped with it instead
-        // of crowding the left-hand list of menu-style rows above/below it.
-        let captionY0 = axisBaselineY + 6
-        let captionY1 = captionY0 + 22
-        let captionY2 = captionY1 + 28
+        // The caption lives above the chart (see installCaptionLabels); only
+        // the legend sits below the axis labels.
+        let legendY = axisBaselineY + 8
 
         guard nowIdx > 0 else {
             return
@@ -2041,7 +2084,7 @@ final class WeeklySparkView: NSView {
         // ---- Mini legend: last line of the caption block under the graph ----
         drawText(
             "● pace    ● no usage    ○ 5h maxed    ▮ reset",
-            x: chartX0, y: captionY2, width: chartW,
+            x: chartX0, y: legendY, width: chartW,
             font: .systemFont(ofSize: 8.5), color: .tertiaryLabelColor
         )
     }
@@ -2060,6 +2103,21 @@ final class HoverTrackingView: NSView {
     var onMouseEntered: (() -> Void)?
     var onMouseExited: (() -> Void)?
     private var trackingAreaRef: NSTrackingArea?
+
+    // The popover's own material is translucent, so text washes out over a
+    // dark window behind it. An opaque fill (white in light appearance,
+    // dark gray in dark appearance) keeps the dynamic text colors readable.
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        needsDisplay = true
+    }
 
     override func updateTrackingAreas() {
         if let trackingAreaRef {
@@ -2082,73 +2140,77 @@ final class HoverTrackingView: NSView {
 }
 
 final class UsageHoverViewController: NSViewController {
+    private static let popoverWidth: CGFloat = 860
+    private static let edgeInset: CGFloat = 12
+
+    private static func verticalStack(_ rows: [HoverRow], fitToContent: Bool) -> NSStackView {
+        let views = rows.map { makeRowView($0) }
+        if fitToContent {
+            for view in views {
+                (view as? HoverTextLineView)?.fitToContent()
+                (view as? HoverButtonLineView)?.fitToContent()
+            }
+        }
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        return stack
+    }
+
+    private static func makeRowView(_ row: HoverRow) -> NSView {
+        switch row {
+        case .header(let text, let tint):
+            return HoverTextLineView(text: text, isHeader: true, tint: tint)
+        case .text(let text, let tint):
+            return HoverTextLineView(text: text, tint: tint)
+        case .button(let title, let tint, let action):
+            return HoverButtonLineView(title: title, tint: tint, action: action)
+        case .metric(let row):
+            return HoverMetricLineView(row: row)
+        case .slider(let label, let value, let minValue, let maxValue, let onChange):
+            return HoverSliderLineView(label: label, value: value, minValue: minValue, maxValue: maxValue, onChange: onChange)
+        case .weeklySpark(let model):
+            return WeeklySparkView(model: model)
+        case .deepseekSpark(let model):
+            return DeepSeekSparkView(model: model)
+        case .line(let items):
+            let views = items.map { makeRowView($0) }
+            for view in views {
+                (view as? HoverTextLineView)?.fitToContent()
+                (view as? HoverButtonLineView)?.fitToContent()
+            }
+            let line = NSStackView(views: views)
+            line.orientation = .horizontal
+            line.alignment = .centerY
+            line.spacing = 18
+            return line
+        case .columns(let left, let right):
+            // The right column is fit to its content so the headline row
+            // above the chart never forces the column wider than the chart.
+            let columns = NSStackView(views: [
+                verticalStack(left, fitToContent: false),
+                verticalStack(right, fitToContent: true),
+            ])
+            columns.orientation = .horizontal
+            columns.alignment = .top
+            columns.spacing = 24
+            return columns
+        case .separator:
+            return HoverSeparatorView(frame: NSRect(x: 0, y: 0, width: popoverWidth - 2 * edgeInset, height: 1))
+        }
+    }
+
     init(rows: [HoverRow], onMouseEntered: @escaping () -> Void, onMouseExited: @escaping () -> Void) {
         super.init(nibName: nil, bundle: nil)
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: Self.edgeInset, bottom: 10, right: Self.edgeInset)
 
         for row in rows {
-            switch row {
-            case .header(let text, let tint):
-                stack.addArrangedSubview(HoverTextLineView(text: text, isHeader: true, tint: tint))
-            case .text(let text, let tint):
-                stack.addArrangedSubview(HoverTextLineView(text: text, tint: tint))
-            case .button(let title, let tint, let action):
-                stack.addArrangedSubview(HoverButtonLineView(title: title, tint: tint, action: action))
-            case .metric(let row):
-                stack.addArrangedSubview(HoverMetricLineView(row: row))
-            case .slider(let label, let value, let minValue, let maxValue, let onChange):
-                stack.addArrangedSubview(HoverSliderLineView(label: label, value: value, minValue: minValue, maxValue: maxValue, onChange: onChange))
-            case .weeklySparkWithSide(let model, let sideRows):
-                let sideStack = NSStackView()
-                sideStack.orientation = .vertical
-                sideStack.alignment = .leading
-                sideStack.spacing = 6
-                for sideRow in sideRows {
-                    switch sideRow {
-                    case .text(let text, let tint):
-                        sideStack.addArrangedSubview(HoverTextLineView(text: text, tint: tint))
-                    case .button(let title, let tint, let action):
-                        sideStack.addArrangedSubview(HoverButtonLineView(title: title, tint: tint, action: action))
-                    case .metric(let row):
-                        sideStack.addArrangedSubview(HoverMetricLineView(row: row))
-                    default:
-                        break // sideRows only ever contains .text/.button/.metric
-                    }
-                }
-                let rowStack = NSStackView(views: [sideStack, WeeklySparkView(model: model)])
-                rowStack.orientation = .horizontal
-                rowStack.alignment = .top
-                rowStack.spacing = 24
-                stack.addArrangedSubview(rowStack)
-            case .deepseekSparkWithSide(let model, let sideRows):
-                let sideStack = NSStackView()
-                sideStack.orientation = .vertical
-                sideStack.alignment = .leading
-                sideStack.spacing = 6
-                for sideRow in sideRows {
-                    switch sideRow {
-                    case .text(let text, let tint):
-                        sideStack.addArrangedSubview(HoverTextLineView(text: text, tint: tint))
-                    case .button(let title, let tint, let action):
-                        sideStack.addArrangedSubview(HoverButtonLineView(title: title, tint: tint, action: action))
-                    case .metric(let row):
-                        sideStack.addArrangedSubview(HoverMetricLineView(row: row))
-                    default:
-                        break
-                    }
-                }
-                let rowStack = NSStackView(views: [sideStack, DeepSeekSparkView(model: model)])
-                rowStack.orientation = .horizontal
-                rowStack.alignment = .top
-                rowStack.spacing = 24
-                stack.addArrangedSubview(rowStack)
-            case .separator:
-                stack.addArrangedSubview(HoverSeparatorView(frame: NSRect(x: 0, y: 0, width: 420, height: 1)))
-            }
+            stack.addArrangedSubview(Self.makeRowView(row))
         }
 
         // A flat per-row height estimate was fine while every row was a
@@ -2160,15 +2222,9 @@ final class UsageHoverViewController: NSViewController {
         stack.layoutSubtreeIfNeeded()
         let fittingHeight = stack.fittingSize.height
         let height = max(38, Int(fittingHeight.rounded(.up)))
-        // Wider than the plain-row content column (420pt) specifically to give
-        // the weeklySpark row's left-text/right-chart split enough room —
-        // other rows just stay left-aligned in the extra space.
-        // 420 (side list, matching the plain rows' own width) + 24 (gap) +
-        // 380 (chart) + 24 (edge insets) — wide enough for weeklySparkWithSide
-        // to lay its side list and chart next to each other without either
-        // being squeezed.
-        let popoverWidth: CGFloat = 860
+        let popoverWidth = Self.popoverWidth
         let container = HoverTrackingView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: CGFloat(height)))
+        container.wantsLayer = true
         container.onMouseEntered = onMouseEntered
         container.onMouseExited = onMouseExited
         stack.frame = NSRect(x: 0, y: 0, width: popoverWidth, height: CGFloat(height))
@@ -2279,7 +2335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 theme: ProviderTheme(
                     tint: NSColor.systemBlue.withAlphaComponent(0.72)
                 ),
-                usagePageURL: URL(string: "https://chatgpt.com/codex/settings/usage"),
+                usagePageURL: URL(string: "https://chatgpt.com/settings/usage?tab=overview"),
                 apiCreditURL: URL(string: "https://platform.openai.com/home"),
                 accuracyURL: Self.codexAccuracyURL
             )
@@ -2471,13 +2527,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         if !rows.isEmpty { rows.append(.separator) }
         rows.append(.text("Version: \(AppVersion.current)", nil))
-        rows.append(.separator)
-        rows.append(.button(
-            title: hoverRefreshInFlight ? "Refreshing…" : "Refresh",
-            tint: hoverRefreshInFlight ? .secondaryLabelColor : nil
-        ) { [weak self] in self?.runHoverRefreshNow() })
-        rows.append(.button(title: "Restart", tint: nil) { [weak self] in self?.runHoverRestartApp() })
-        rows.append(.separator)
+        rows.append(.line([
+            .button(
+                title: hoverRefreshInFlight ? "Refreshing…" : "Refresh",
+                tint: hoverRefreshInFlight ? .secondaryLabelColor : nil
+            ) { [weak self] in self?.runHoverRefreshNow() },
+            .button(title: "Restart", tint: nil) { [weak self] in self?.runHoverRestartApp() },
+            .button(title: "Quit", tint: nil) { NSApp.terminate(nil) },
+            .slider(label: "Width", value: Double(barItemWidth), minValue: 10, maxValue: 120) { [weak self] newWidth in
+                self?.applyBarWidth(newWidth)
+            },
+        ]))
+        var debugLine: [HoverRow] = []
         if let resultTitle = lastDebugStatus?.resultTitle() {
             let tint: NSColor? = switch lastDebugStatus?.status {
             case "fixed", "no_issue_found": .systemGreen
@@ -2485,20 +2546,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             case "error": .systemRed
             default: nil
             }
-            rows.append(.button(title: resultTitle, tint: tint) { [weak self] in self?.debugResultTapped() })
+            debugLine.append(.button(title: resultTitle, tint: tint) { [weak self] in self?.debugResultTapped() })
         }
         let debugActionTitle = debugInFlight
             ? "Investigating…"
             : (lastDebugStatus?.actionTitle() ?? "Debug Issue")
-        rows.append(.button(
+        debugLine.append(.button(
             title: debugActionTitle,
             tint: debugInFlight ? .secondaryLabelColor : nil
         ) { [weak self] in self?.debugActionTapped() })
-        rows.append(.slider(label: "Width", value: Double(barItemWidth), minValue: 10, maxValue: 120) { [weak self] newWidth in
-            self?.applyBarWidth(newWidth)
-        })
-        rows.append(.separator)
-        rows.append(.button(title: "Quit", tint: nil) { NSApp.terminate(nil) })
+        rows.append(debugLine.count > 1 ? .line(debugLine) : debugLine[0])
         guard !rows.isEmpty else { return }
 
         let popover = hoverPopover ?? NSPopover()

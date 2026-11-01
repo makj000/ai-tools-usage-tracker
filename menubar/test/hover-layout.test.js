@@ -58,10 +58,10 @@ test("uses the long one-click menu content for mouseover", () => {
   assert.match(source, /let group = controller\.hoverMenuRows\(target: self\)/);
   assert.doesNotMatch(source, /let group = controller\.hoverSummaryLines\(\)/);
   assert.match(source, /rows\.append\(\.text\("Version: \\\(AppVersion\.current\)", nil\)\)/);
-  assert.match(source, /rows\.append\(\.button\(\s*title: hoverRefreshInFlight \? "Refreshing…" : "Refresh",\s*tint: hoverRefreshInFlight \? \.secondaryLabelColor : nil\s*\)/);
-  assert.match(source, /rows\.append\(\.button\(title: "Restart", tint: nil\)/);
-  assert.match(source, /rows\.append\(\.slider\(label: "Width", value: Double\(barItemWidth\), minValue: 10, maxValue: 120\)/);
-  assert.match(source, /rows\.append\(\.button\(title: "Quit", tint: nil\)/);
+  assert.match(source, /\.button\(\s*title: hoverRefreshInFlight \? "Refreshing…" : "Refresh",\s*tint: hoverRefreshInFlight \? \.secondaryLabelColor : nil\s*\)/);
+  assert.match(source, /\.button\(title: "Restart", tint: nil\)/);
+  assert.match(source, /\.slider\(label: "Width", value: Double\(barItemWidth\), minValue: 10, maxValue: 120\)/);
+  assert.match(source, /\.button\(title: "Quit", tint: nil\)/);
 });
 
 test("gives the hover Refresh button an immediate click cue and a stuck-flag safety net", () => {
@@ -137,7 +137,7 @@ test("makes hover text rows selectable for copying", () => {
   assert.match(source, /let label = makeSelectableLabel\(row\.label\)/);
   assert.match(source, /let value = makeSelectableLabel\(row\.value\)/);
   assert.match(source, /let suffix = makeSelectableLabel\(row\.suffix\)/);
-  assert.match(source, /let label = makeSelectableLabel\(text\)/);
+  assert.match(source, /self\.label = makeSelectableLabel\(text\)/);
 });
 
 test("makes weekly spark caption text selectable for copying", () => {
@@ -145,8 +145,8 @@ test("makes weekly spark caption text selectable for copying", () => {
   assert.match(source, /private let subLabel = makeSelectableLabel\(""\)/);
   assert.match(source, /headlineLabel\.stringValue = caption\.headline/);
   assert.match(source, /subLabel\.stringValue = caption\.sub/);
-  assert.match(source, /headlineLabel\.frame = NSRect\(x: 0, y: 86, width: Self\.contentWidth, height: 22\)/);
-  assert.match(source, /subLabel\.frame = NSRect\(x: 0, y: 108, width: Self\.contentWidth, height: 28\)/);
+  assert.match(source, /headlineLabel\.frame = NSRect\(x: 0, y: 0, width: Self\.contentWidth, height: 20\)/);
+  assert.match(source, /subLabel\.frame = NSRect\(x: 0, y: 20, width: Self\.contentWidth, height: 16\)/);
   assert.doesNotMatch(source, /drawText\(headlineText/);
   assert.doesNotMatch(source, /drawText\(subText/);
 });
@@ -275,6 +275,14 @@ test("draws the projection line whenever there's a traced pace, not only when ex
   // a few percent used) got no projection line drawn at all.
   assert.match(source, /if projectionSteps\.count > 1 \{/);
   assert.doesNotMatch(source, /if hoursToExhaustion\.isFinite \{\s*\n\s*let proj = NSBezierPath/);
+});
+
+test("fills the hover popover with an opaque background so text stays readable over dark windows", () => {
+  const viewMatch = source.match(/final class HoverTrackingView: NSView \{[\s\S]*?\n\}/);
+  assert.ok(viewMatch, "HoverTrackingView class not found");
+  assert.match(viewMatch[0], /override var wantsUpdateLayer: Bool \{ true \}/);
+  assert.match(viewMatch[0], /layer\?\.backgroundColor = NSColor\.textBackgroundColor\.cgColor/);
+  assert.match(source, /container\.wantsLayer = true/);
 });
 
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);

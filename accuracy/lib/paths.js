@@ -38,7 +38,7 @@ const PROVIDERS = [
   {
     key: "codex",
     label: "Codex CLI",
-    usagePageURL: "https://chatgpt.com/codex/settings/usage",
+    usagePageURL: "https://chatgpt.com/settings/usage?tab=overview",
     menubarJson: path.join(CODEX_DIR, "codex-tracker-menubar.json"),
     accuracyJson: path.join(CODEX_DIR, "codex-accuracy.json"),
     configPath: null, // codex has no $ ceiling / seed config today

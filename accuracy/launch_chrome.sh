@@ -45,7 +45,7 @@ echo "Launching Chrome with remote debugging on port ${PORT} (profile: ${PROFILE
   --no-default-browser-check \
   "${HEADLESS_ARGS[@]}" \
   "https://claude.ai/settings/usage" \
-  "https://chatgpt.com/codex/settings/usage" \
+  "https://chatgpt.com/settings/usage?tab=overview" \
   >/dev/null 2>&1 &
 
 echo "Chrome launched (pid $!). Sign into both sites, then run:"

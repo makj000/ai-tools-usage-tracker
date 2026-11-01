@@ -173,7 +173,7 @@ final class DeepSeekBalanceController {
         }
 
         if let sparkModel = sparkModel(data: data) {
-            return [header, .deepseekSparkWithSide(sparkModel, sideRows)]
+            return [.columns(left: [header] + sideRows, right: [.deepseekSpark(sparkModel)])]
         }
         var rows: [HoverRow] = [header]
         rows.append(contentsOf: sideRows)
