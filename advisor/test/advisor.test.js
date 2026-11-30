@@ -72,5 +72,23 @@ test('keeps notification when an active provider is actually above threshold', (
   assert.strictEqual(guarded, verdict);
 });
 
+test('lists each provider separately when several are critical', () => {
+  const now = Date.parse('2026-11-30T06:22:35Z');
+  const verdict = {
+    action: 'notify',
+    notification_title: 'Both providers critical',
+    notification_body: 'Claude Code 96%, Codex 98% — resets in 37–96 min',
+    urgency: 'critical',
+  };
+  const guarded = applyVerdictGuards(verdict, {
+    currentTimeISO: new Date(now).toISOString(),
+    providers: [
+      { name: 'Claude Code', sessionActive: true, windowUsedPct: 0.96, windowResetEpoch: now / 1000 + 37 * 60 },
+      { name: 'Codex', sessionActive: true, windowUsedPct: 0.98, windowResetEpoch: now / 1000 + 96 * 60 },
+    ],
+  });
+  assert.strictEqual(guarded.notification_body, 'Claude Code 96% resets in 37m · Codex 98% resets in 1h 36m');
+});
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

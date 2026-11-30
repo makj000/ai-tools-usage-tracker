@@ -162,6 +162,24 @@ function shouldSkipCalmProviders(providers) {
   return activeWithUsage.length > 0 && activeWithUsage.every((p) => p.windowUsedPct < 0.60);
 }
 
+function fmtResetIn(minutes) {
+  const m = Math.max(0, Math.round(minutes));
+  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
+}
+
+// When several providers are under pressure the agent tends to merge them into one
+// range ("resets in 37-96 min"); build the per-provider text in code instead.
+function perProviderBody(context) {
+  const hot = (context.providers || []).filter((p) => typeof p.windowUsedPct === 'number' && p.windowUsedPct >= 0.80);
+  if (hot.length < 2) return null;
+  const nowMs = Date.parse(context.currentTimeISO) || Date.now();
+  return hot.map((p) => {
+    const pct = `${Math.round(p.windowUsedPct * 100)}%`;
+    if (!p.windowResetEpoch) return `${p.name} ${pct}`;
+    return `${p.name} ${pct} resets in ${fmtResetIn((p.windowResetEpoch * 1000 - nowMs) / 60000)}`;
+  }).join(' · ');
+}
+
 function applyVerdictGuards(verdict, context) {
   if (!verdict || verdict.action !== 'notify') return verdict;
   if (shouldSkipCalmProviders(context.providers || [])) {
@@ -174,6 +192,8 @@ function applyVerdictGuards(verdict, context) {
       reasoning: 'All active providers are below 60% window usage; suppressing stale notification.',
     };
   }
+  const body = perProviderBody(context);
+  if (body) return { ...verdict, notification_body: body };
   return verdict;
 }
 
@@ -318,6 +338,7 @@ if (require.main === module) {
 
 module.exports = {
   applyVerdictGuards,
+  perProviderBody,
   shouldSkipCalmProviders,
   usedFraction,
 };
