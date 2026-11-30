@@ -30,6 +30,7 @@ Use `recentPrompts` to infer the nature of the work:
 - `notification_title`: max 40 chars — name the tool that IS under pressure (e.g. `"Claude Code 87% used"`)
 - `notification_body`: max 90 chars — name the tool to switch TO and give a reason, including reset time if available (e.g. `"Switch to Codex — 28% used, resets in 1h 40m"`)
 - Compute minutes-until-reset from `windowResetEpoch` vs `currentTimeISO` when available
+- When more than one provider is mentioned (e.g. both are critical), never merge them into one range like `resets in 37–96 min`. Give each provider its own percentage and its own reset time, labeled by name (e.g. body `"Claude 96% resets in 37m · Codex 98% resets in 1h 36m"`)
 
 ## Proposing next check interval
 
