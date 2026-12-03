@@ -285,5 +285,39 @@ test("fills the hover popover with an opaque background so text stays readable o
   assert.match(source, /container\.wantsLayer = true/);
 });
 
+test("shows the remaining usage limit resets for Claude and Codex from the shared credits file", () => {
+  assert.match(source, /let resets: \[String: Resets\]\?/);
+  assert.match(source, /resetsKey: "claude",\s*\n\s*resetsURL: Self\.claudeCreditsURL/);
+  assert.match(source, /resetsKey: "codex",\s*\n\s*resetsURL: Self\.claudeCreditsURL/);
+  assert.match(source, /appendMenuItem\(resetsMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak self\] in self\?\.openUsagePage\(\) \}/);
+  assert.match(source, /"Resets: none left"/);
+  // Expired entries must be filtered so a stale "next expires" date never shows.
+  assert.match(source, /filter\(\{ \$0 > now\.timeIntervalSince1970 \}\)\.min\(\)/);
+});
+
+test("includes Antigravity as a first-class 5h + weekly provider in the menu bar", () => {
+  assert.match(source, /antigravityDataURL[\s\S]*?\.gemini\/antigravity-cli\/antigravity-tracker-menubar\.json/);
+  assert.match(source, /antigravityBuildScriptURL = repoRootURL\.appendingPathComponent\("antigravity\/scripts\/build\.js"\)/);
+  assert.match(source, /openTitle: "Open Antigravity Dashboard",\s*\n\s*sectionTitle: "Antigravity"/);
+  assert.match(source, /https:\/\/antigravity\.google\.com\/remote\?settingsOpen=true&settingsScreen=General/);
+  assert.match(source, /usagePageNote: "Usage page: open link, then click Models in the menu"/);
+  assert.match(source, /refreshAntigravityMenubarData\(forceUsage:/);
+  assert.match(source, /!claudeBuildInFlight, !codexBuildInFlight, !antigravityBuildInFlight, !deepseekBuildInFlight/);
+});
+
+test("draws pure opaque white icon cards with colored borders so wallpaper never bleeds through", () => {
+  const providerDraw = source.match(/private func drawProvider\([\s\S]*?\n    \}\n\n    private func barFillColor/);
+  assert.ok(providerDraw, "drawProvider method not found");
+  assert.match(providerDraw[0], /NSColor\.white\.setFill\(\)/);
+  assert.match(providerDraw[0], /provider\.theme\.tint\.withAlphaComponent\(1\.0\)\.setStroke\(\)/);
+  assert.match(providerDraw[0], /NSColor\(white: 0\.85, alpha: 1\.0\)/);
+
+  const deepseekDraw = source.match(/private func drawDeepSeekClock\([\s\S]*?\n    \}\n\n    private func pacificHourEpoch/);
+  assert.ok(deepseekDraw, "drawDeepSeekClock method not found");
+  assert.match(deepseekDraw[0], /NSColor\.white\.setFill\(\)/);
+  assert.match(deepseekDraw[0], /Self\.deepSeekBorderColor\.setStroke\(\)/);
+  assert.doesNotMatch(deepseekDraw[0], /NSColor\.labelColor/);
+});
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

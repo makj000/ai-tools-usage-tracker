@@ -26,6 +26,16 @@ struct AppVersion {
 struct CreditsStatus: Codable {
     let usage: Section?
     let api: Section?
+    let resets: [String: Resets]?
+
+    // "Usage limit resets" the official page lets the user spend, keyed by
+    // provider ("claude" / "codex"). `expiries` are epoch seconds.
+    struct Resets: Codable {
+        let available: Int?
+        let expiries: [Double]?
+        let asOf: String?
+        let status: String?
+    }
 
     struct Section: Codable {
         let balance: Double?
@@ -283,21 +293,25 @@ final class CombinedBarView: NSView {
         }
     }
 
+    private static let deepSeekBorderColor = NSColor(calibratedRed: 0.30, green: 0.42, blue: 0.996, alpha: 1)
+
     private func drawProvider(x: CGFloat, width: CGFloat, provider: ProviderBars) {
         let bgRect = NSRect(x: x, y: 1, width: width, height: bounds.height - 2)
-        provider.theme.tint.setFill()
-        NSBezierPath(roundedRect: bgRect, xRadius: 4, yRadius: 4).fill()
+        let cardPath = NSBezierPath(roundedRect: bgRect, xRadius: 4, yRadius: 4)
         if provider.modelAlertActive && alertFlashOn {
-            NSColor.systemRed.withAlphaComponent(0.88).setFill()
-            NSBezierPath(roundedRect: bgRect, xRadius: 4, yRadius: 4).fill()
+            NSColor.systemRed.withAlphaComponent(1.0).setFill()
+            cardPath.fill()
+        } else {
+            NSColor.white.setFill()
+            cardPath.fill()
         }
 
-        let inset: CGFloat = 2
+        let inset: CGFloat = 2.5
         let barH: CGFloat = 3
-        let barGap: CGFloat = 2
+        let barGap: CGFloat = 1.5
         let cycleGap: CGFloat = 1.5
         let dotSize: CGFloat = 2.4
-        let timeRowH: CGFloat = 3.0
+        let timeRowH: CGFloat = 2.8
         let timeRowGap: CGFloat = 1.0
         let hasCycle = provider.cycleTotalDots > 0
         let hasTimeRow = provider.hasTopBar && provider.windowTimePct != nil
@@ -311,7 +325,10 @@ final class CombinedBarView: NSView {
         let timeRowY = reservesTimeRow ? (bottomBarY + barH + barGap) : bottomBarY
         let topBarY = reservesTimeRow ? (timeRowY + timeRowH + timeRowGap) : (bottomBarY + barH + barGap)
 
-        NSColor.white.withAlphaComponent(0.96).setFill()
+        let trackColor = (provider.modelAlertActive && alertFlashOn)
+            ? NSColor.white
+            : NSColor(white: 0.85, alpha: 1.0)
+        trackColor.setFill()
         if provider.hasTopBar {
             fill(x: x + inset, y: topBarY, w: barWidth, h: barH)
         }
@@ -326,8 +343,10 @@ final class CombinedBarView: NSView {
         fill(x: x + inset, y: bottomBarY, w: barWidth * min(provider.bottomPct, 1), h: barH)
 
         if hasTimeRow, let pct = provider.windowTimePct {
-            NSColor.white.withAlphaComponent(0.96).setFill()
-            fill(x: x + inset, y: timeRowY, w: barWidth, h: timeRowH)
+            if provider.modelAlertActive && alertFlashOn {
+                NSColor.white.setFill()
+                fill(x: x + inset, y: timeRowY, w: barWidth, h: timeRowH)
+            }
             drawTimeSquares(
                 x: x + inset,
                 y: timeRowY,
@@ -338,8 +357,10 @@ final class CombinedBarView: NSView {
         }
 
         if hasCycle {
-            NSColor.white.withAlphaComponent(0.96).setFill()
-            fill(x: x + inset, y: baseY, w: barWidth, h: dotSize)
+            if provider.modelAlertActive && alertFlashOn {
+                NSColor.white.setFill()
+                fill(x: x + inset, y: baseY, w: barWidth, h: dotSize)
+            }
             drawCycleDots(
                 x: x + inset,
                 y: baseY,
@@ -349,19 +370,21 @@ final class CombinedBarView: NSView {
             )
         }
 
+        let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: 0.75, dy: 0.75), xRadius: 3.5, yRadius: 3.5)
+        border.lineWidth = 1.5
         if provider.modelAlertActive && alertFlashOn {
-            NSColor.white.withAlphaComponent(0.96).setStroke()
-            let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: 0.75, dy: 0.75), xRadius: 4, yRadius: 4)
-            border.lineWidth = 1.5
-            border.stroke()
+            NSColor.white.setStroke()
+        } else {
+            provider.theme.tint.withAlphaComponent(1.0).setStroke()
         }
+        border.stroke()
     }
 
     private func barFillColor(for level: AlertLevel) -> NSColor {
         switch level {
-        case .critical: return NSColor.systemRed.withAlphaComponent(0.88)
-        case .warning:  return NSColor.systemOrange.withAlphaComponent(0.95)
-        case .none:     return NSColor.black.withAlphaComponent(0.92)
+        case .critical: return NSColor.systemRed.withAlphaComponent(1.0)
+        case .warning:  return NSColor.systemOrange.withAlphaComponent(1.0)
+        case .none:     return NSColor(white: 0.10, alpha: 1.0)
         }
     }
 
@@ -374,8 +397,8 @@ final class CombinedBarView: NSView {
         for idx in 0..<total {
             let rect = NSRect(x: x + CGFloat(idx) * spacing, y: y, width: segWidth, height: height)
             let color = idx < filledCount
-                ? NSColor.black.withAlphaComponent(0.92)
-                : NSColor.black.withAlphaComponent(0.4)
+                ? NSColor(white: 0.12, alpha: 1.0)
+                : NSColor(white: 0.76, alpha: 1.0)
             color.setFill()
             NSBezierPath(rect: rect).fill()
         }
@@ -397,8 +420,8 @@ final class CombinedBarView: NSView {
         let dotW = max(dotSize, segW * 0.75)
         // Corner radius: full half-height (pill) when wide, full half-width (circle) when small.
         let cornerR = min(dotW, dotSize) / 2
-        let filledColor = NSColor.black.withAlphaComponent(0.92)
-        let fadedColor = NSColor.black.withAlphaComponent(0.22)
+        let filledColor = NSColor(white: 0.12, alpha: 1.0)
+        let fadedColor = NSColor(white: 0.78, alpha: 1.0)
 
         for idx in 0..<totalDots {
             let dotX = x + CGFloat(idx) * segW + (segW - dotW) / 2
@@ -436,12 +459,20 @@ final class CombinedBarView: NSView {
     // the next price change (or to midnight when the period continues into
     // tomorrow) is the time left in the current period.
     private func drawDeepSeekClock(x: CGFloat, width: CGFloat) {
-        let diameter = min(max(width - 3, 0), bounds.height - 4)
-        guard diameter >= 8 else { return }
+        let bgRect = NSRect(x: x, y: 1, width: width, height: bounds.height - 2)
+        NSColor.white.setFill()
+        NSBezierPath(roundedRect: bgRect, xRadius: 4, yRadius: 4).fill()
+        let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: 0.75, dy: 0.75), xRadius: 3.5, yRadius: 3.5)
+        border.lineWidth = 1.5
+        Self.deepSeekBorderColor.setStroke()
+        border.stroke()
+
+        let diameter = min(max(width - 5, 0), bounds.height - 6)
+        guard diameter >= 7 else { return }
         let cx = x + width / 2
         let cy = bounds.height / 2
         let rOuter = diameter / 2
-        let ringWidth = max(2.6, min(3.4, diameter * 0.2))
+        let ringWidth = max(2.2, min(3.0, diameter * 0.2))
         let rCenter = rOuter - ringWidth / 2
 
         var laCalendar = Calendar(identifier: .gregorian)
@@ -514,11 +545,11 @@ final class CombinedBarView: NSView {
                 x: cx + cos(tickAngle * .pi / 180) * rCenter,
                 y: cy + sin(tickAngle * .pi / 180) * rCenter
             )
-            NSColor.labelColor.withAlphaComponent(0.96).setFill()
+            NSColor(white: 0.10, alpha: 1.0).setFill()
             NSBezierPath(ovalIn: NSRect(x: tickPoint.x - 1.5, y: tickPoint.y - 1.5, width: 3, height: 3)).fill()
         }
 
-        // 4. The hand + center dot.
+        // 4. The hand + center dot (dark ink on the opaque pure-white dial).
         let handLength = max(rCenter - 1.0, 1)
         let handEnd = NSPoint(
             x: cx + cos(angle(forFraction: nowFraction) * .pi / 180) * handLength,
@@ -529,9 +560,9 @@ final class CombinedBarView: NSView {
         hand.line(to: handEnd)
         hand.lineWidth = 1.2
         hand.lineCapStyle = .round
-        NSColor.labelColor.withAlphaComponent(0.96).setStroke()
+        NSColor(white: 0.10, alpha: 1.0).setStroke()
         hand.stroke()
-        NSColor.labelColor.withAlphaComponent(0.96).setFill()
+        NSColor(white: 0.10, alpha: 1.0).setFill()
         NSBezierPath(ovalIn: NSRect(x: cx - 1.4, y: cy - 1.4, width: 2.8, height: 2.8)).fill()
     }
 
@@ -556,6 +587,7 @@ final class ProviderStatusController {
     private let sectionTitle: String
     private let primaryDisplayLabel: String?
     private let secondaryDisplayLabel: String
+    private let usagePageNote: String?
     private var primaryMenuItem: NSMenuItem!
     private var secondaryMenuItem: NSMenuItem!
     private var tertiaryMenuItem: NSMenuItem!
@@ -568,15 +600,19 @@ final class ProviderStatusController {
     private var apiCreditMenuItem: NSMenuItem?
     private var apiBillingMenuItem: NSMenuItem?
     private var subscriptionSwitchMenuItem: NSMenuItem?
+    private var usagePageNoteMenuItem: NSMenuItem?
     private var creditMenuItems: [NSMenuItem] = []
     private var currentCredits: CreditsStatus?
+    private var resetsMenuItem: NSMenuItem?
+    private let resetsKey: String?
+    private let resetsURL: URL?
     private weak var target: AppDelegate?
     private var openMenuItem: NSMenuItem!
     private var lastReportPath: String?
     private var lastUsageCreditsURL: URL?
     private var currentData: MenubarData?
 
-    init(dataURL: URL, weeklyResetCacheURL: URL? = nil, openTitle: String, sectionTitle: String, fallbackBuildCommand: String, theme: ProviderTheme, usagePageURL: URL? = nil, apiCreditURL: URL? = nil, apiBillingURL: URL? = nil, accuracyURL: URL? = nil, creditsURL: URL? = nil, primaryDisplayLabel: String? = "5 hour", secondaryDisplayLabel: String = "weekly") {
+    init(dataURL: URL, weeklyResetCacheURL: URL? = nil, openTitle: String, sectionTitle: String, fallbackBuildCommand: String, theme: ProviderTheme, usagePageURL: URL? = nil, usagePageNote: String? = nil, apiCreditURL: URL? = nil, apiBillingURL: URL? = nil, accuracyURL: URL? = nil, creditsURL: URL? = nil, resetsKey: String? = nil, resetsURL: URL? = nil, primaryDisplayLabel: String? = "5 hour", secondaryDisplayLabel: String = "weekly") {
         self.dataURL = dataURL
         self.weeklyResetCacheURL = weeklyResetCacheURL
         self.openTitle = openTitle
@@ -586,10 +622,13 @@ final class ProviderStatusController {
         self.fallbackBuildCommand = fallbackBuildCommand
         self.theme = theme
         self.usagePageURL = usagePageURL
+        self.usagePageNote = usagePageNote
         self.apiCreditURL = apiCreditURL
         self.apiBillingURL = apiBillingURL
         self.accuracyURL = accuracyURL
         self.creditsURL = creditsURL
+        self.resetsKey = resetsKey
+        self.resetsURL = resetsURL
     }
 
     func install(into menu: NSMenu, target: AppDelegate) {
@@ -631,6 +670,13 @@ final class ProviderStatusController {
         openUsageMenuItem.isEnabled = usagePageURL != nil
         menu.addItem(openUsageMenuItem)
 
+        if let usagePageNote, !usagePageNote.isEmpty {
+            let item = NSMenuItem(title: usagePageNote, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            usagePageNoteMenuItem = item
+            menu.addItem(item)
+        }
+
         if accuracyURL != nil {
             let statusItem = NSMenuItem(title: "Accuracy: …", action: nil, keyEquivalent: "")
             statusItem.isEnabled = false
@@ -642,6 +688,15 @@ final class ProviderStatusController {
             checkNow.representedObject = self
             accuracyCheckMenuItem = checkNow
             menu.addItem(checkNow)
+        }
+
+        if resetsKey != nil {
+            let item = NSMenuItem(title: "", action: #selector(AppDelegate.openUsagePageFromMenuItem(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = self
+            item.isHidden = true
+            resetsMenuItem = item
+            menu.addItem(item)
         }
 
         if creditsURL != nil {
@@ -841,9 +896,41 @@ final class ProviderStatusController {
         for (item, title) in zip(creditMenuItems, titles) { item.title = title }
     }
 
+    // Title for the "usage limit resets" row, or nil to hide it when the
+    // scraper has not read the count yet. Expired entries are ignored so a
+    // stale "next expires" date never shows.
+    static func resetsTitle(_ resets: CreditsStatus.Resets?, now: Date = Date()) -> String? {
+        guard let resets, let available = resets.available else { return nil }
+        var title = available == 0 ? "Resets: none left" : "Resets: \(available) left"
+        if available > 0,
+           let next = (resets.expiries ?? []).filter({ $0 > now.timeIntervalSince1970 }).min() {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+            formatter.dateFormat = "MMM d"
+            title += " (next expires \(formatter.string(from: Date(timeIntervalSince1970: next))))"
+        }
+        if let status = resets.status, status != "ok" { title += " [stale]" }
+        return title
+    }
+
+    func refreshResets() {
+        guard let item = resetsMenuItem, let key = resetsKey else { return }
+        let status = resetsURL
+            .flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode(CreditsStatus.self, from: $0) }
+        if let title = Self.resetsTitle(status?.resets?[key]) {
+            item.title = title
+            item.isHidden = false
+        } else {
+            item.isHidden = true
+        }
+    }
+
     func refresh() {
         refreshAccuracy()
         refreshCredits()
+        refreshResets()
         guard let jsonData = try? Data(contentsOf: dataURL),
               let data = try? JSONDecoder().decode(MenubarData.self, from: jsonData) else {
             currentData = nil
@@ -1059,10 +1146,12 @@ final class ProviderStatusController {
         appendMenuItem(openMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openDashboard() }
         appendMenuItem(openUsageMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsagePage() }
         mergeIntoLine(&sideRows, from: linksStart)
+        appendMenuItem(usagePageNoteMenuItem, to: &sideRows, tint: nil)
         let accuracyStart = sideRows.count
         appendMenuItem(accuracyMenuItem, to: &sideRows, tint: theme.tint)
         appendMenuItem(accuracyCheckMenuItem, to: &sideRows, tint: theme.tint) { [weak target, weak self] in target?.runAccuracyCheck(for: self) }
         mergeIntoLine(&sideRows, from: accuracyStart)
+        appendMenuItem(resetsMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsagePage() }
         appendMenuItem(extraCreditMenuItem, to: &sideRows, tint: theme.tint)
         appendMenuItem(usageCreditsMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsageCredits() }
         appendMenuItem(subscriptionSwitchMenuItem, to: &sideRows, tint: theme.tint)
@@ -2251,8 +2340,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hoverMousePollTimer: Timer?
     private var hoverKeyMonitor: Any?
     private let buildQueue = DispatchQueue(label: "agentic-tool-usage-tracker.menubar-build")
+    private let antigravityBuildQueue = DispatchQueue(label: "agentic-tool-usage-tracker.menubar-antigravity-build")
     private var claudeBuildInFlight = false
     private var codexBuildInFlight = false
+    private var antigravityBuildInFlight = false
     private var deepseekBuildInFlight = false
     private var deepseekController: DeepSeekBalanceController?
     // Drives the hover panel's "Refresh" row label/tint. Separate from
@@ -2282,8 +2373,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         .appendingPathComponent(".claude/statusline-rate-limits.json")
     private static let codexDataURL = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent(".codex/codex-tracker-menubar.json")
+    private static let antigravityDataURL = URL(fileURLWithPath: NSHomeDirectory())
+        .appendingPathComponent(".gemini/antigravity-cli/antigravity-tracker-menubar.json")
     private static let claudeBuildScriptURL = repoRootURL.appendingPathComponent("claude/scripts/build.js")
     private static let codexBuildScriptURL = repoRootURL.appendingPathComponent("codex/scripts/build.js")
+    private static let antigravityBuildScriptURL = repoRootURL.appendingPathComponent("antigravity/scripts/build.js")
     private static let claudeAccuracyURL = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent(".claude/claude-accuracy.json")
     private static let claudeCreditsURL = URL(fileURLWithPath: NSHomeDirectory())
@@ -2325,7 +2419,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 ),
                 usagePageURL: URL(string: "https://claude.ai/settings/usage"),
                 accuracyURL: Self.claudeAccuracyURL,
-                creditsURL: Self.claudeCreditsURL
+                creditsURL: Self.claudeCreditsURL,
+                resetsKey: "claude",
+                resetsURL: Self.claudeCreditsURL
             ),
             ProviderStatusController(
                 dataURL: Self.codexDataURL,
@@ -2337,7 +2433,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 ),
                 usagePageURL: URL(string: "https://chatgpt.com/settings/usage?tab=overview"),
                 apiCreditURL: URL(string: "https://platform.openai.com/home"),
-                accuracyURL: Self.codexAccuracyURL
+                accuracyURL: Self.codexAccuracyURL,
+                resetsKey: "codex",
+                resetsURL: Self.claudeCreditsURL
+            ),
+            ProviderStatusController(
+                dataURL: Self.antigravityDataURL,
+                openTitle: "Open Antigravity Dashboard",
+                sectionTitle: "Antigravity",
+                fallbackBuildCommand: "npm run build:antigravity",
+                theme: ProviderTheme(
+                    tint: NSColor(calibratedRed: 0.12, green: 0.56, blue: 0.42, alpha: 0.80)
+                ),
+                usagePageURL: URL(string: "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=General"),
+                usagePageNote: "Usage page: open link, then click Models in the menu"
             )
         ]
 
@@ -2449,10 +2558,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         barView.needsDisplay = true
     }
 
-    private func refreshAll() {
+    private func refreshAll(forceAntigravityUsage: Bool = false) {
         refreshFromDataFiles()
         refreshClaudeMenubarData()
         refreshCodexMenubarData()
+        refreshAntigravityMenubarData(forceUsage: forceAntigravityUsage)
         refreshDeepseekMenubarData()
     }
 
@@ -2689,6 +2799,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    private func refreshAntigravityMenubarData(forceUsage: Bool = false) {
+        guard !antigravityBuildInFlight else { return }
+        guard FileManager.default.fileExists(atPath: Self.antigravityBuildScriptURL.path) else { return }
+        antigravityBuildInFlight = true
+        let extraArgs = forceUsage ? ["--force-usage"] : []
+        antigravityBuildQueue.async { [weak self] in
+            self?.runMenubarBuild(scriptURL: Self.antigravityBuildScriptURL, extraArgs: extraArgs)
+            DispatchQueue.main.async { [weak self] in
+                self?.antigravityBuildInFlight = false
+                self?.clearHoverRefreshFlagIfIdle()
+                self?.refreshFromDataFiles()
+            }
+        }
+    }
+
     private func refreshDeepseekMenubarData() {
         guard !deepseekBuildInFlight else { return }
         guard FileManager.default.fileExists(atPath: Self.deepseekBuildScriptURL.path) else { return }
@@ -2704,14 +2829,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func clearHoverRefreshFlagIfIdle() {
-        guard !claudeBuildInFlight, !codexBuildInFlight, !deepseekBuildInFlight else { return }
+        guard !claudeBuildInFlight, !codexBuildInFlight, !antigravityBuildInFlight, !deepseekBuildInFlight else { return }
         hoverRefreshResetWorkItem?.cancel()
         hoverRefreshResetWorkItem = nil
         hoverRefreshInFlight = false
     }
 
-    private func runMenubarBuild(scriptURL: URL) {
-        let invocation = nodeInvocation(scriptURL: scriptURL)
+    private func runMenubarBuild(scriptURL: URL, extraArgs: [String] = []) {
+        let invocation = nodeInvocation(scriptURL: scriptURL, extraArgs: extraArgs)
         let task = Process()
         task.executableURL = invocation.executableURL
         task.arguments = invocation.arguments
@@ -2728,22 +2853,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         } catch {}
     }
 
-    private func nodeInvocation(scriptURL: URL) -> (executableURL: URL, arguments: [String]) {
+    private func nodeInvocation(scriptURL: URL, extraArgs: [String] = []) -> (executableURL: URL, arguments: [String]) {
+        let args = [scriptURL.path, "--menubar-only"] + extraArgs
         for path in Self.nodePathCandidates where FileManager.default.isExecutableFile(atPath: path) {
-            return (URL(fileURLWithPath: path), [scriptURL.path, "--menubar-only"])
+            return (URL(fileURLWithPath: path), args)
         }
-        return (URL(fileURLWithPath: "/usr/bin/env"), ["node", scriptURL.path, "--menubar-only"])
+        return (URL(fileURLWithPath: "/usr/bin/env"), ["node"] + args)
     }
 
     @objc private func refreshNow() {
-        refreshAll()
+        refreshAll(forceAntigravityUsage: true)
     }
 
     private func runHoverRefreshNow() {
         guard !hoverRefreshInFlight else { return }
         hoverRefreshInFlight = true
         refreshFromDataFiles() // repaints the hover row immediately with "Refreshing…"
-        refreshAll()
+        refreshAll(forceAntigravityUsage: true)
 
         // Safety net: if neither build ever actually starts (e.g. build
         // scripts missing), nothing else would clear the flag and the
