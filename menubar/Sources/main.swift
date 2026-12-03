@@ -195,6 +195,35 @@ struct ProviderTheme {
 
 private let weeklyCycleSeconds: Double = 7 * 24 * 60 * 60
 
+struct MenuBarFitPlan: Equatable {
+    let barWidth: CGFloat
+    let avatarScale: CGFloat
+}
+
+enum MenuBarFitPlanner {
+    static let maxShrinkStep = 5
+
+    /// Steps down bar width first, then avatar scale, until macOS stops clipping the status item.
+    static func plan(preferredBarWidth: CGFloat, avatarMode: Bool, shrinkStep: Int) -> MenuBarFitPlan {
+        let clampedBar = max(10, min(120, preferredBarWidth))
+        let step = max(0, min(maxShrinkStep, shrinkStep))
+        switch step {
+        case 0:
+            return MenuBarFitPlan(barWidth: clampedBar, avatarScale: 1.0)
+        case 1:
+            return MenuBarFitPlan(barWidth: min(clampedBar, max(floor(clampedBar * 0.78), 48)), avatarScale: 1.0)
+        case 2:
+            return MenuBarFitPlan(barWidth: min(clampedBar, max(floor(clampedBar * 0.60), 40)), avatarScale: avatarMode ? 0.88 : 1.0)
+        case 3:
+            return MenuBarFitPlan(barWidth: min(clampedBar, max(floor(clampedBar * 0.48), 32)), avatarScale: avatarMode ? 0.78 : 1.0)
+        case 4:
+            return MenuBarFitPlan(barWidth: min(clampedBar, 28), avatarScale: avatarMode ? 0.68 : 1.0)
+        default:
+            return MenuBarFitPlan(barWidth: min(clampedBar, 24), avatarScale: avatarMode ? 0.58 : 1.0)
+        }
+    }
+}
+
 final class CombinedBarView: NSView {
     static let windowTimeSegments: Int = 15
 
@@ -215,7 +244,25 @@ final class CombinedBarView: NSView {
     }
 
     var providers: [ProviderBars] = []
+    /// Non-empty in avatars mode: one per column (providers, then the DeepSeek clock), drawn on a white tile right of it.
+    var avatars: [AgentAvatar] = []
+    var avatarFrame = 0
+    var avatarScale: CGFloat = 1.0
     var alertFlashOn: Bool = true
+
+    static let avatarGap: CGFloat = 1
+    static let maxAvatarHeight: CGFloat = 28
+
+    /// Caps sprite height on tall notched displays while filling standard 24pt menu bars at full scale.
+    static func effectiveAvatarHeight(barHeight: CGFloat, scale: CGFloat = 1.0) -> CGFloat {
+        let clampedScale = max(0.5, min(1.0, scale))
+        return max(12, floor(min(barHeight, maxAvatarHeight) * clampedScale))
+    }
+
+    /// The avatar fills the effective menu bar height with a wide canvas (big head + large mood prop).
+    static func avatarSlotWidth(height: CGFloat, scale: CGFloat = 1.0) -> CGFloat {
+        AgentSprite.width(forHeight: effectiveAvatarHeight(barHeight: height, scale: scale)) + avatarGap
+    }
     var onMouseEntered: (() -> Void)?
     var onMouseExited: (() -> Void)?
     private var trackingAreaRef: NSTrackingArea?
@@ -247,25 +294,55 @@ final class CombinedBarView: NSView {
         let clockColumns = drawsDeepSeekClock ? 1 : 0
         let columnCount = providers.count + clockColumns
         guard columnCount > 0 else { return }
-        let sectionGap: CGFloat = 2
+        let sectionGap: CGFloat = 3
         let totalGap = sectionGap * CGFloat(max(columnCount - 1, 0))
-        let columnWidth = max((bounds.width - totalGap) / CGFloat(columnCount), 0)
+        let slot = avatars.isEmpty ? 0 : Self.avatarSlotWidth(height: bounds.height, scale: avatarScale)
+        let columnWidth = max((bounds.width - totalGap - slot * CGFloat(columnCount)) / CGFloat(columnCount), 0)
+        let cardWidth = columnWidth + slot
         for (idx, provider) in providers.enumerated() {
-            let originX = CGFloat(idx) * (columnWidth + sectionGap)
-            drawProvider(x: originX, width: columnWidth, provider: provider)
+            let originX = CGFloat(idx) * (cardWidth + sectionGap)
+            let avatar = idx < avatars.count ? avatars[idx] : nil
+            drawProvider(x: originX, width: cardWidth, provider: provider, avatar: avatar)
         }
         if drawsDeepSeekClock {
-            let originX = CGFloat(providers.count) * (columnWidth + sectionGap)
-            drawDeepSeekClock(x: originX, width: columnWidth)
+            let originX = CGFloat(providers.count) * (cardWidth + sectionGap)
+            let avatar = providers.count < avatars.count ? avatars[providers.count] : nil
+            drawDeepSeekClock(x: originX, width: cardWidth, avatar: avatar)
         }
+    }
+
+    private func avatarRect(in bgRect: NSRect, inset: CGFloat) -> NSRect {
+        let spriteHeight = Self.effectiveAvatarHeight(barHeight: bgRect.height, scale: avatarScale)
+        let spriteWidth = AgentSprite.width(forHeight: spriteHeight)
+        return NSRect(
+            x: bgRect.maxX - Self.cardBorderWidth - 0.5 - spriteWidth,
+            y: bgRect.minY + (bgRect.height - spriteHeight) / 2,
+            width: spriteWidth,
+            height: spriteHeight
+        )
     }
 
     private static let deepSeekBorderColor = NSColor(calibratedRed: 0.30, green: 0.42, blue: 0.996, alpha: 1)
     private static let cardBorderWidth: CGFloat = 2.5
 
-    private func drawProvider(x: CGFloat, width: CGFloat, provider: ProviderBars) {
-        let bgRect = NSRect(x: x, y: 1, width: width, height: bounds.height - 2)
-        let cardPath = NSBezierPath(roundedRect: bgRect, xRadius: 4, yRadius: 4)
+    private func strokeSideBorders(in rect: NSRect, clipPath: NSBezierPath, color: NSColor) {
+        NSGraphicsContext.saveGraphicsState()
+        clipPath.addClip()
+        let half = Self.cardBorderWidth / 2
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: rect.minX + half, y: rect.minY))
+        path.line(to: NSPoint(x: rect.minX + half, y: rect.maxY))
+        path.move(to: NSPoint(x: rect.maxX - half, y: rect.minY))
+        path.line(to: NSPoint(x: rect.maxX - half, y: rect.maxY))
+        path.lineWidth = Self.cardBorderWidth
+        color.setStroke()
+        path.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private func drawProvider(x: CGFloat, width: CGFloat, provider: ProviderBars, avatar: AgentAvatar?) {
+        let bgRect = NSRect(x: x, y: 0, width: width, height: bounds.height)
+        let cardPath = NSBezierPath(roundedRect: bgRect, xRadius: 3.5, yRadius: 3.5)
         if provider.modelAlertActive && alertFlashOn {
             NSColor.systemRed.withAlphaComponent(1.0).setFill()
             cardPath.fill()
@@ -275,12 +352,13 @@ final class CombinedBarView: NSView {
         }
 
         let inset: CGFloat = 3.2
-        let barH: CGFloat = 2.6
-        let barGap: CGFloat = 1.2
-        let cycleGap: CGFloat = 1.2
-        let dotSize: CGFloat = 2.2
-        let timeRowH: CGFloat = 2.4
-        let timeRowGap: CGFloat = 0.8
+        let innerGap: CGFloat = 1.5
+        let barH: CGFloat = 3.2
+        let barGap: CGFloat = 1.8
+        let cycleGap: CGFloat = 1.5
+        let dotSize: CGFloat = 2.6
+        let timeRowH: CGFloat = 3.0
+        let timeRowGap: CGFloat = 1.0
         let hasCycle = provider.cycleTotalDots > 0
         let hasTimeRow = provider.hasTopBar && provider.windowTimePct != nil
         let reservesTimeRow = hasTimeRow || !provider.hasTopBar
@@ -288,7 +366,8 @@ final class CombinedBarView: NSView {
         if hasCycle { totalH += cycleGap + dotSize }
         if reservesTimeRow { totalH += timeRowGap + timeRowH }
         let baseY = (bounds.height - totalH) / 2
-        let barWidth = max(width - inset * 2, 0)
+        let avatarFrameRect = avatar != nil ? avatarRect(in: bgRect, inset: inset) : nil
+        let barWidth = avatarFrameRect.map { max($0.minX - innerGap - (x + inset), 0) } ?? max(width - inset * 2, 0)
         let bottomBarY = hasCycle ? (baseY + dotSize + cycleGap) : baseY
         let timeRowY = reservesTimeRow ? (bottomBarY + barH + barGap) : bottomBarY
         let topBarY = reservesTimeRow ? (timeRowY + timeRowH + timeRowGap) : (bottomBarY + barH + barGap)
@@ -338,44 +417,55 @@ final class CombinedBarView: NSView {
             )
         }
 
-        let borderInset = Self.cardBorderWidth / 2
+        if let avatar, let avatarFrameRect {
+            AgentSprite.draw(avatar, frame: avatarFrame, in: avatarFrameRect, view: self)
+        }
+
         if provider.modelAlertActive && alertFlashOn {
-            let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: borderInset, dy: borderInset), xRadius: 3.5, yRadius: 3.5)
-            border.lineWidth = Self.cardBorderWidth
-            NSColor.white.setStroke()
-            border.stroke()
+            strokeSideBorders(in: bgRect, clipPath: cardPath, color: .white)
         } else if let colors = provider.theme.borderColors, colors.count == 4 {
             drawFourColorBorder(in: bgRect, colors: colors)
         } else {
-            let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: borderInset, dy: borderInset), xRadius: 3.5, yRadius: 3.5)
+            NSGraphicsContext.saveGraphicsState()
+            cardPath.addClip()
+            let half = Self.cardBorderWidth / 2
+            let border = NSBezierPath()
+            border.move(to: NSPoint(x: bgRect.minX + half, y: bgRect.minY))
+            border.line(to: NSPoint(x: bgRect.minX + half, y: bgRect.maxY))
+            border.move(to: NSPoint(x: bgRect.maxX - half, y: bgRect.minY))
+            border.line(to: NSPoint(x: bgRect.maxX - half, y: bgRect.maxY))
             border.lineWidth = Self.cardBorderWidth
             provider.theme.tint.withAlphaComponent(1.0).setStroke()
             border.stroke()
+            NSGraphicsContext.restoreGraphicsState()
         }
     }
 
-    // Strokes the rounded card border in 4 corner quadrants (top-left,
-    // top-right, bottom-right, bottom-left) so every edge transitions between
-    // two colors right at its midpoint.
+    // Strokes the left and right side borders in 4 quadrant colors (top-left,
+    // top-right, bottom-right, bottom-left) with no top/bottom border so the
+    // avatar fills the full menu bar height.
     private func drawFourColorBorder(in rect: NSRect, colors: [NSColor]) {
-        let borderInset = Self.cardBorderWidth / 2
-        let border = NSBezierPath(roundedRect: rect.insetBy(dx: borderInset, dy: borderInset), xRadius: 3.5, yRadius: 3.5)
-        border.lineWidth = Self.cardBorderWidth
-        let halfW = rect.width / 2
-        let halfH = rect.height / 2
-        let quadrants: [(NSRect, NSColor)] = [
-            (NSRect(x: rect.minX, y: rect.midY, width: halfW, height: halfH), colors[0]), // top-left
-            (NSRect(x: rect.midX, y: rect.midY, width: halfW, height: halfH), colors[1]), // top-right
-            (NSRect(x: rect.midX, y: rect.minY, width: halfW, height: halfH), colors[2]), // bottom-right
-            (NSRect(x: rect.minX, y: rect.minY, width: halfW, height: halfH), colors[3]), // bottom-left
+        let cardPath = NSBezierPath(roundedRect: rect, xRadius: 3.5, yRadius: 3.5)
+        let half = Self.cardBorderWidth / 2
+        let leftX = rect.minX + half
+        let rightX = rect.maxX - half
+        let segments: [(NSPoint, NSPoint, NSColor)] = [
+            (NSPoint(x: leftX, y: rect.midY), NSPoint(x: leftX, y: rect.maxY), colors[0]),   // top-left
+            (NSPoint(x: rightX, y: rect.midY), NSPoint(x: rightX, y: rect.maxY), colors[1]), // top-right
+            (NSPoint(x: rightX, y: rect.minY), NSPoint(x: rightX, y: rect.midY), colors[2]), // bottom-right
+            (NSPoint(x: leftX, y: rect.minY), NSPoint(x: leftX, y: rect.midY), colors[3]),   // bottom-left
         ]
-        for (quadRect, color) in quadrants {
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(rect: quadRect).addClip()
+        NSGraphicsContext.saveGraphicsState()
+        cardPath.addClip()
+        for (start, end, color) in segments {
+            let line = NSBezierPath()
+            line.move(to: start)
+            line.line(to: end)
+            line.lineWidth = Self.cardBorderWidth
             color.withAlphaComponent(1.0).setStroke()
-            border.stroke()
-            NSGraphicsContext.restoreGraphicsState()
+            line.stroke()
         }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private func barFillColor(for level: AlertLevel) -> NSColor {
@@ -456,19 +546,36 @@ final class CombinedBarView: NSView {
     // The hand points at the current time; the bright arc from the hand to
     // the next price change (or to midnight when the period continues into
     // tomorrow) is the time left in the current period.
-    private func drawDeepSeekClock(x: CGFloat, width: CGFloat) {
-        let bgRect = NSRect(x: x, y: 1, width: width, height: bounds.height - 2)
+    private func drawDeepSeekClock(x: CGFloat, width: CGFloat, avatar: AgentAvatar?) {
+        let bgRect = NSRect(x: x, y: 0, width: width, height: bounds.height)
+        let cardPath = NSBezierPath(roundedRect: bgRect, xRadius: 3.5, yRadius: 3.5)
         NSColor.white.setFill()
-        NSBezierPath(roundedRect: bgRect, xRadius: 4, yRadius: 4).fill()
-        let borderInset = Self.cardBorderWidth / 2
-        let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: borderInset, dy: borderInset), xRadius: 3.5, yRadius: 3.5)
+        cardPath.fill()
+        NSGraphicsContext.saveGraphicsState()
+        cardPath.addClip()
+        let half = Self.cardBorderWidth / 2
+        let border = NSBezierPath()
+        border.move(to: NSPoint(x: bgRect.minX + half, y: bgRect.minY))
+        border.line(to: NSPoint(x: bgRect.minX + half, y: bgRect.maxY))
+        border.move(to: NSPoint(x: bgRect.maxX - half, y: bgRect.minY))
+        border.line(to: NSPoint(x: bgRect.maxX - half, y: bgRect.maxY))
         border.lineWidth = Self.cardBorderWidth
         Self.deepSeekBorderColor.setStroke()
         border.stroke()
+        NSGraphicsContext.restoreGraphicsState()
 
-        let diameter = min(max(width - 6.5, 0), bounds.height - 8)
+        let inset: CGFloat = 3.2
+        let innerGap: CGFloat = 1.5
+        let avatarFrameRect = avatar != nil ? avatarRect(in: bgRect, inset: inset) : nil
+        if let avatar, let avatarFrameRect {
+            AgentSprite.draw(avatar, frame: avatarFrame, in: avatarFrameRect, view: self)
+        }
+
+        let clockAreaX = avatarFrameRect != nil ? (x + inset) : (x + inset)
+        let clockAreaWidth = avatarFrameRect.map { max($0.minX - innerGap - clockAreaX, 0) } ?? max(width - inset * 2, 0)
+        let diameter = min(clockAreaWidth, bounds.height - 2)
         guard diameter >= 7 else { return }
-        let cx = x + width / 2
+        let cx = avatarFrameRect != nil ? (clockAreaX + clockAreaWidth / 2) : (x + width / 2)
         let cy = bounds.height / 2
         let rOuter = diameter / 2
         let ringWidth = max(2.0, min(2.8, diameter * 0.2))
@@ -1121,7 +1228,7 @@ final class ProviderStatusController {
 
     func hoverMenuRows(target: AppDelegate) -> [HoverRow] {
         var rows: [HoverRow] = [.header(sectionTitle, theme.tint)]
-        appendMenuItem(primaryMenuItem, to: &rows, tint: theme.tint) { [weak self] in self?.openDashboard() }
+        appendMenuItem(primaryMenuItem, to: &rows, tint: theme.tint)
 
         // Everything that would otherwise stack below the chart — collected
         // separately so it can run down the chart's left side instead,
@@ -1468,6 +1575,8 @@ enum HoverRow {
     case header(String, NSColor)
     case text(String, NSColor?)
     case button(title: String, tint: NSColor?, action: () -> Void)
+    case iconButton(title: String, symbolName: String, tint: NSColor?, toolTip: String?, action: () -> Void)
+    case infoBadge(title: String, symbolName: String, toolTip: String)
     case metric(HoverMetricRow)
     case slider(label: String, value: Double, minValue: Double, maxValue: Double, onChange: (CGFloat) -> Void)
     case weeklySpark(WeeklySparkModel)
@@ -1645,19 +1754,185 @@ final class HoverSliderLineView: NSView {
     }
 }
 
+final class HoverTooltipPanel {
+    static let shared = HoverTooltipPanel()
+    private var panel: NSPanel?
+
+    func show(text: String, near view: NSView) {
+        guard let hostWindow = view.window else { return }
+        hide()
+        let content = (text == AgentMood.legendTooltip)
+            ? makeMoodLegendView()
+            : makePlainTextView(text)
+        let size = content.frame.size
+        let anchorInWindow = view.convert(view.bounds, to: nil)
+        let anchorOnScreen = hostWindow.convertToScreen(anchorInWindow)
+        let screenFrame = hostWindow.screen?.visibleFrame
+            ?? NSScreen.screens.first(where: { $0.frame.contains(anchorOnScreen.origin) })?.visibleFrame
+            ?? NSRect(x: anchorOnScreen.minX - 8, y: anchorOnScreen.minY - 8, width: size.width + 16, height: size.height + 16)
+        let minX = screenFrame.minX + 8
+        let maxX = max(minX, screenFrame.maxX - size.width - 8)
+        let x = max(minX, min(anchorOnScreen.minX, maxX))
+        let preferredY = anchorOnScreen.maxY + 6
+        let y = max(screenFrame.minY + 8, min(preferredY, screenFrame.maxY - size.height - 8))
+        let origin = NSPoint(x: x, y: y)
+        let p = NSPanel(
+            contentRect: NSRect(origin: origin, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.level = .popUpMenu
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.ignoresMouseEvents = true
+        content.wantsLayer = true
+        content.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        content.layer?.cornerRadius = 8
+        content.layer?.borderWidth = 1
+        content.layer?.borderColor = NSColor.separatorColor.cgColor
+        p.contentView = content
+        p.orderFrontRegardless()
+        panel = p
+    }
+
+    private func makePlainTextView(_ text: String) -> NSView {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = NSFont.systemFont(ofSize: 11.5)
+        label.textColor = .labelColor
+        label.preferredMaxLayoutWidth = 540
+        let fitting = label.fittingSize
+        let padX: CGFloat = 10
+        let padY: CGFloat = 8
+        let size = NSSize(width: ceil(fitting.width) + padX * 2, height: ceil(fitting.height) + padY * 2)
+        let bg = NSView(frame: NSRect(origin: .zero, size: size))
+        label.frame = NSRect(x: padX, y: padY, width: ceil(fitting.width), height: ceil(fitting.height))
+        bg.addSubview(label)
+        return bg
+    }
+
+    private func makeMoodLegendView() -> NSView {
+        let padX: CGFloat = 12
+        let padY: CGFloat = 10
+        let rowGap: CGFloat = 4
+        let iconGap: CGFloat = 8
+        let spriteH: CGFloat = 20
+        let rowH: CGFloat = spriteH + 4
+        let moods = AgentMood.legendEntries.filter { !$0.isOverlay }
+        let overlays = AgentMood.legendEntries.filter { $0.isOverlay }
+
+        let header = NSTextField(labelWithString: "小人心情说明 / Avatar moods (7 states)")
+        header.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        header.textColor = .labelColor
+        header.sizeToFit()
+
+        let overlayHeader = NSTextField(labelWithString: "叠加标记 / Overlays")
+        overlayHeader.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        overlayHeader.textColor = .secondaryLabelColor
+        overlayHeader.sizeToFit()
+
+        let samplePreview = AgentSpritePreviewView(state: moods[0].state, spriteHeight: spriteH)
+        let iconW = samplePreview.frame.width
+
+        func makeTextLabel(_ text: String) -> NSTextField {
+            let l = NSTextField(labelWithString: text)
+            l.font = NSFont.systemFont(ofSize: 11.5)
+            l.textColor = .labelColor
+            l.sizeToFit()
+            return l
+        }
+
+        let moodRows: [(AgentSpritePreviewView, NSTextField)] = moods.map { entry in
+            (AgentSpritePreviewView(state: entry.state, spriteHeight: spriteH), makeTextLabel(entry.text))
+        }
+        let overlayRows: [(AgentSpritePreviewView, NSTextField)] = overlays.map { entry in
+            (AgentSpritePreviewView(state: entry.state, spriteHeight: spriteH), makeTextLabel(entry.text))
+        }
+
+        let maxRowTextW = (moodRows + overlayRows).map { ceil($0.1.frame.width) }.max() ?? 0
+        let contentW = max(ceil(header.frame.width), ceil(overlayHeader.frame.width), iconW + iconGap + maxRowTextW)
+        let headerH = ceil(header.frame.height)
+        let overlayHeaderH = ceil(overlayHeader.frame.height)
+        let sepGap: CGFloat = 10
+        let totalH = padY * 2
+            + headerH + 6
+            + CGFloat(moodRows.count) * rowH + CGFloat(max(moodRows.count - 1, 0)) * rowGap
+            + sepGap + overlayHeaderH + 4
+            + CGFloat(overlayRows.count) * rowH + CGFloat(max(overlayRows.count - 1, 0)) * rowGap
+
+        let bg = NSView(frame: NSRect(x: 0, y: 0, width: contentW + padX * 2, height: totalH))
+        var cursorY = totalH - padY - headerH
+        header.frame.origin = NSPoint(x: padX, y: cursorY)
+        bg.addSubview(header)
+        cursorY -= 6
+
+        for (idx, (icon, label)) in moodRows.enumerated() {
+            cursorY -= rowH
+            icon.frame.origin = NSPoint(x: padX, y: cursorY)
+            label.frame.origin = NSPoint(x: padX + iconW + iconGap, y: cursorY + floor((rowH - label.frame.height) / 2))
+            bg.addSubview(icon)
+            bg.addSubview(label)
+            if idx + 1 < moodRows.count { cursorY -= rowGap }
+        }
+
+        let sepY = cursorY - 5
+        let sep = NSView(frame: NSRect(x: padX, y: sepY, width: contentW, height: 1))
+        sep.wantsLayer = true
+        sep.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        bg.addSubview(sep)
+
+        cursorY -= sepGap + overlayHeaderH
+        overlayHeader.frame.origin = NSPoint(x: padX, y: cursorY)
+        bg.addSubview(overlayHeader)
+        cursorY -= 4
+
+        for (idx, (icon, label)) in overlayRows.enumerated() {
+            cursorY -= rowH
+            icon.frame.origin = NSPoint(x: padX, y: cursorY)
+            label.frame.origin = NSPoint(x: padX + iconW + iconGap, y: cursorY + floor((rowH - label.frame.height) / 2))
+            bg.addSubview(icon)
+            bg.addSubview(label)
+            if idx + 1 < overlayRows.count { cursorY -= rowGap }
+        }
+
+        return bg
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        panel = nil
+    }
+}
+
 final class HoverButtonLineView: NSView {
     private let handler: () -> Void
     private let label: NSTextField
+    private let textOffsetX: CGFloat
+    private let hoverTipText: String?
+    private var trackingAreaRef: NSTrackingArea?
     private var contentWidth: CGFloat = 420
 
     // Underlined so clickable rows read as links at a glance — color alone
     // doesn't distinguish them once a provider tint is applied to both
     // buttons and plain text rows.
-    init(title: String, tint: NSColor? = nil, action handler: @escaping () -> Void) {
+    init(title: String, tint: NSColor? = nil, symbolName: String? = nil, toolTip: String? = nil, action handler: @escaping () -> Void) {
         self.handler = handler
+        self.hoverTipText = toolTip
         let color = tint ?? .labelColor
         self.label = NSTextField(labelWithString: "")
+        let hasSymbol = symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: title) } != nil
+        self.textOffsetX = hasSymbol ? 18 : 0
         super.init(frame: NSRect(x: 0, y: 0, width: 420, height: 20))
+        if let symbolName,
+           let baseImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
+            let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+            let imageView = NSImageView(frame: NSRect(x: 0, y: 3, width: 14, height: 14))
+            imageView.image = baseImage.withSymbolConfiguration(config) ?? baseImage
+            imageView.contentTintColor = color
+            addSubview(imageView)
+        }
         label.attributedStringValue = NSAttributedString(string: title, attributes: [
             .font: NSFont.systemFont(ofSize: 12),
             .foregroundColor: color,
@@ -1665,7 +1940,7 @@ final class HoverButtonLineView: NSView {
             .underlineColor: color.withAlphaComponent(0.55),
         ])
         label.lineBreakMode = .byTruncatingTail
-        label.frame = NSRect(x: 0, y: 1, width: 420, height: 18)
+        label.frame = NSRect(x: textOffsetX, y: 1, width: 420 - textOffsetX, height: 18)
         addSubview(label)
     }
 
@@ -1673,10 +1948,29 @@ final class HoverButtonLineView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func updateTrackingAreas() {
+        if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+        if hoverTipText != nil {
+            let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+            addTrackingArea(area)
+            trackingAreaRef = area
+        }
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if let hoverTipText { HoverTooltipPanel.shared.show(text: hoverTipText, near: self) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoverTipText != nil { HoverTooltipPanel.shared.hide() }
+    }
+
     // Shrinks the row to its text so several rows can sit side by side.
     func fitToContent() {
-        contentWidth = ceil(label.attributedStringValue.size().width) + 6
-        label.frame.size.width = contentWidth
+        let textWidth = ceil(label.attributedStringValue.size().width) + 6
+        contentWidth = textOffsetX + textWidth
+        label.frame.size.width = textWidth
         frame.size.width = contentWidth
         invalidateIntrinsicContentSize()
     }
@@ -1691,7 +1985,58 @@ final class HoverButtonLineView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        HoverTooltipPanel.shared.hide()
         handler()
+    }
+}
+
+final class HoverInfoBadgeView: NSView {
+    private let contentWidth: CGFloat
+    private let hoverTipText: String
+    private var trackingAreaRef: NSTrackingArea?
+
+    init(title: String, symbolName: String, toolTip: String) {
+        self.hoverTipText = toolTip
+        let label = NSTextField(labelWithString: title)
+        label.font = NSFont.systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        let textWidth = ceil(label.attributedStringValue.size().width) + 4
+        let offsetX: CGFloat = 17
+        self.contentWidth = offsetX + textWidth
+        super.init(frame: NSRect(x: 0, y: 0, width: contentWidth, height: 20))
+        if let baseImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
+            let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+            let imageView = NSImageView(frame: NSRect(x: 0, y: 3, width: 14, height: 14))
+            imageView.image = baseImage.withSymbolConfiguration(config) ?? baseImage
+            imageView.contentTintColor = .secondaryLabelColor
+            addSubview(imageView)
+        }
+        label.frame = NSRect(x: offsetX, y: 1, width: textWidth, height: 18)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingAreaRef = area
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        HoverTooltipPanel.shared.show(text: hoverTipText, near: self)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        HoverTooltipPanel.shared.hide()
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: contentWidth, height: 20)
     }
 }
 
@@ -1706,7 +2051,7 @@ final class WeeklySparkView: NSView {
     // stack below it live in a sibling view to the left instead (see
     // .columns in UsageHoverViewController), so there's no
     // internal left/right split here anymore.
-    static let contentWidth: CGFloat = 380
+    static let contentWidth: CGFloat = 420
     // The weekly headline + sub-line sit above the chart (under the 5 hour
     // row), so everything below captionHeight is the chart and its legend.
     static let captionHeight: CGFloat = 38
@@ -1746,7 +2091,7 @@ final class WeeklySparkView: NSView {
         let caption = makeCaptionText()
 
         headlineLabel.stringValue = caption.headline
-        headlineLabel.font = .boldSystemFont(ofSize: 12)
+        headlineLabel.font = NSFont.systemFont(ofSize: 12)
         headlineLabel.textColor = caption.headlineColor
         headlineLabel.lineBreakMode = .byTruncatingTail
         headlineLabel.frame = NSRect(x: 0, y: 0, width: Self.contentWidth, height: 20)
@@ -1761,14 +2106,12 @@ final class WeeklySparkView: NSView {
     }
 
     private func makeCaptionText() -> CaptionText {
-        let maxedColor = NSColor(calibratedRed: 0.878, green: 0.365, blue: 0.290, alpha: 1)
-        let resetColor = NSColor(calibratedRed: 0.290, green: 0.616, blue: 1.0, alpha: 1)
         let flat = model.hourly.map { max(0, $0.cost) }
         let nowIdx = flat.count
         guard nowIdx > 0 else {
             return CaptionText(
                 headline: "weekly - no usage recorded yet",
-                headlineColor: .secondaryLabelColor,
+                headlineColor: model.tint,
                 sub: ""
             )
         }
@@ -1826,10 +2169,15 @@ final class WeeklySparkView: NSView {
             }
         }
 
-        func fmtHM(_ hours: CGFloat) -> String {
+        func fmtDHM(_ hours: CGFloat) -> String {
             guard hours.isFinite, hours >= 0 else { return "—" }
             let totalMin = Int((hours * 60).rounded())
-            return "\(totalMin / 60)h \(String(format: "%02d", totalMin % 60))m"
+            let days = totalMin / (24 * 60)
+            let remHours = (totalMin % (24 * 60)) / 60
+            let mins = totalMin % 60
+            if days > 0 { return "\(days)d \(remHours)h \(mins)m" }
+            if remHours > 0 { return "\(remHours)h \(mins)m" }
+            return "\(mins)m"
         }
         func fmtClock(_ epoch: Double) -> String {
             let formatter = DateFormatter()
@@ -1842,15 +2190,15 @@ final class WeeklySparkView: NSView {
         let exhaustsFirst = hoursToExhaustion < hoursToReset
         let usedPct = Int((model.currentPct * 100).rounded())
         let headline = exhaustsFirst
-            ? "weekly - \(usedPct)% used — ⚠ exhausts in \(fmtHM(hoursToExhaustion)) — before reset"
-            : "weekly - \(usedPct)% used — ✓ resets in \(fmtHM(hoursToReset))"
+            ? "weekly - \(usedPct)% used — ⚠ exhausts in \(fmtDHM(hoursToExhaustion)) · reset in \(fmtDHM(hoursToReset))"
+            : "weekly - \(usedPct)% used — ✓ reset in \(fmtDHM(hoursToReset))"
         let exhaustEpoch = model.nowEpoch + Double(hoursToExhaustion) * 3600
         let sub = exhaustsFirst
             ? "Projected limit reached: \(fmtClock(exhaustEpoch)) · Reset: \(fmtClock(model.windowEndEpoch))"
             : "Reset: \(fmtClock(model.windowEndEpoch)) · Projected to stay under the limit"
         return CaptionText(
             headline: headline,
-            headlineColor: exhaustsFirst ? maxedColor : resetColor,
+            headlineColor: model.tint,
             sub: sub
         )
     }
@@ -2231,7 +2579,7 @@ final class HoverTrackingView: NSView {
 }
 
 final class UsageHoverViewController: NSViewController {
-    private static let popoverWidth: CGFloat = 860
+    private static let popoverWidth: CGFloat = 900
     private static let edgeInset: CGFloat = 12
 
     private static func verticalStack(_ rows: [HoverRow], fitToContent: Bool) -> NSStackView {
@@ -2257,6 +2605,10 @@ final class UsageHoverViewController: NSViewController {
             return HoverTextLineView(text: text, tint: tint)
         case .button(let title, let tint, let action):
             return HoverButtonLineView(title: title, tint: tint, action: action)
+        case .iconButton(let title, let symbolName, let tint, let toolTip, let action):
+            return HoverButtonLineView(title: title, tint: tint, symbolName: symbolName, toolTip: toolTip, action: action)
+        case .infoBadge(let title, let symbolName, let toolTip):
+            return HoverInfoBadgeView(title: title, symbolName: symbolName, toolTip: toolTip)
         case .metric(let row):
             return HoverMetricLineView(row: row)
         case .slider(let label, let value, let minValue, let maxValue, let onChange):
@@ -2332,7 +2684,6 @@ final class UsageHoverViewController: NSViewController {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var barView: CombinedBarView!
-    private var avatarView: AvatarStripView!
     private var avatarAnimTimer: Timer?
     private var controllers: [ProviderStatusController] = []
     private var menuModel: NSMenu?
@@ -2357,9 +2708,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hoverRefreshInFlight = false
     private var hoverRefreshResetWorkItem: DispatchWorkItem?
     private var activeModelNotificationKeys = Set<String>()
+    private var autoFitShrinkStep = 0
+    private var hasResetStatusPositionForLayout = false
+    private var autoFitWorkItem: DispatchWorkItem?
+    private var statusWindowOcclusionObserver: NSObjectProtocol?
+    private var screenParamsObserver: NSObjectProtocol?
 
     private var avatarMode: Bool {
-        get { UserDefaults.standard.bool(forKey: "avatarMode") }
+        get { UserDefaults.standard.object(forKey: "avatarMode") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "avatarMode") }
     }
 
@@ -2405,6 +2761,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         stopHoverMousePolling()
+        autoFitWorkItem?.cancel()
+        if let obs = statusWindowOcclusionObserver {
+            NotificationCenter.default.removeObserver(obs)
+            statusWindowOcclusionObserver = nil
+        }
+        if let obs = screenParamsObserver {
+            NotificationCenter.default.removeObserver(obs)
+            screenParamsObserver = nil
+        }
         if let item = statusItem {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
@@ -2466,6 +2831,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
 
         buildMenu()
+        screenParamsObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleScreenParametersChanged()
+        }
         refreshAll()
         refreshTimer?.invalidate()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -2482,8 +2854,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         avatarAnimTimer?.invalidate()
         avatarAnimTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, self.avatarMode else { return }
-            self.avatarView.frameIndex += 1
-            self.avatarView.needsDisplay = true
+            self.barView.avatarFrame += 1
+            self.barView.needsDisplay = true
         }
     }
 
@@ -2498,20 +2870,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         if let btn = statusItem.button {
             btn.title = ""
-            barView = CombinedBarView(frame: NSRect(x: 2, y: 0, width: barW, height: NSStatusBar.system.thickness))
+            let barH = max(btn.bounds.height, NSStatusBar.system.thickness)
+            barView = CombinedBarView(frame: NSRect(x: 2, y: 0, width: barW, height: barH))
             barView.autoresizingMask = .height
             barView.drawsDeepSeekClock = true
             barView.onMouseEntered = { [weak self] in self?.showUsageHover() }
             barView.onMouseExited = { [weak self] in self?.scheduleHideUsageHover() }
             btn.addSubview(barView)
-            let avatarW = AvatarStripView.preferredWidth(count: Self.avatarKinds.count)
-            avatarView = AvatarStripView(frame: NSRect(x: 2, y: 0, width: avatarW, height: NSStatusBar.system.thickness))
-            avatarView.autoresizingMask = .height
-            avatarView.onMouseEntered = { [weak self] in self?.showUsageHover() }
-            avatarView.onMouseExited = { [weak self] in self?.scheduleHideUsageHover() }
-            btn.addSubview(avatarView)
         }
         applyDisplayMode()
+        observeStatusWindowOcclusion()
+        scheduleAutoFitCheck(delay: 0.6)
 
         let menu = NSMenu()
         for controller in controllers {
@@ -2575,29 +2944,153 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func applyBarWidth(_ newWidth: CGFloat) {
         barItemWidth = newWidth
-        barView.frame = NSRect(x: 2, y: 0, width: newWidth, height: barView.frame.height)
-        barView.needsDisplay = true
-        if !avatarMode { statusItem.length = newWidth + 4 }
+        autoFitShrinkStep = 0
+        hasResetStatusPositionForLayout = false
+        applyDisplayMode()
+        scheduleAutoFitCheck(delay: 0.6)
     }
 
+    /// The Width slider sizes the bars; avatars mode adds one avatar tile per column on top of it.
     private func applyDisplayMode() {
-        barView.isHidden = avatarMode
-        avatarView.isHidden = !avatarMode
-        statusItem.length = (avatarMode ? avatarView.frame.width : barItemWidth) + 4
+        let effectiveStep = hasWideExternalDisplay() ? 0 : autoFitShrinkStep
+        let plan = MenuBarFitPlanner.plan(
+            preferredBarWidth: barItemWidth,
+            avatarMode: avatarMode,
+            shrinkStep: effectiveStep
+        )
+        let barH = max(statusItem.button?.bounds.height ?? 0, NSStatusBar.system.thickness)
+        let avatarsWidth = avatarMode
+            ? CGFloat(Self.avatarKinds.count) * CombinedBarView.avatarSlotWidth(height: barH, scale: plan.avatarScale)
+            : 0
+        let width = plan.barWidth + avatarsWidth
+        barView.avatarScale = plan.avatarScale
+        barView.frame = NSRect(x: 2, y: 0, width: width, height: barH)
+        barView.avatars = avatarMode ? avatarAgents() : []
+        barView.needsDisplay = true
+        statusItem.length = width + 4
     }
 
     private func toggleDisplayMode() {
         avatarMode.toggle()
+        autoFitShrinkStep = 0
+        hasResetStatusPositionForLayout = false
         applyDisplayMode()
         refreshFromDataFiles()
+        scheduleAutoFitCheck(delay: 0.6)
     }
 
-    private func avatarAgents() -> [AvatarStripView.Agent] {
+    private func handleScreenParametersChanged() {
+        autoFitShrinkStep = 0
+        hasResetStatusPositionForLayout = false
+        applyDisplayMode()
+        scheduleAutoFitCheck(delay: 0.6)
+    }
+
+    private func observeStatusWindowOcclusion() {
+        if let obs = statusWindowOcclusionObserver {
+            NotificationCenter.default.removeObserver(obs)
+            statusWindowOcclusionObserver = nil
+        }
+        guard let window = statusItem?.button?.window else { return }
+        statusWindowOcclusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            if !self.hasWideExternalDisplay(), self.isStatusItemClipped() {
+                if self.hasVisibleMenuBar() {
+                    self.scheduleAutoFitCheck(delay: 0.7)
+                }
+            } else {
+                self.autoFitWorkItem?.cancel()
+            }
+        }
+    }
+
+    private func hasWideExternalDisplay() -> Bool {
+        NSScreen.screens.contains { screen in
+            let hasNotch = screen.safeAreaInsets.top > 0 || (screen.auxiliaryTopRightArea?.width ?? 0) > 0
+            guard !hasNotch, screen.frame.width >= 1280 else { return false }
+            if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                if CGDisplayIsBuiltin(CGDirectDisplayID(num.uint32Value)) != 0 { return false }
+            }
+            return true
+        }
+    }
+
+    private func hasVisibleMenuBar() -> Bool {
+        NSScreen.screens.contains { $0.frame.maxY - $0.visibleFrame.maxY >= 18 }
+    }
+
+    private func isStatusItemClipped() -> Bool {
+        guard let button = statusItem?.button, let window = button.window else { return true }
+        if !window.isVisible { return true }
+        if !window.occlusionState.contains(.visible) { return true }
+        if window.frame.width <= 1 { return true }
+        guard let screen = window.screen else { return true }
+        if let rightArea = screen.auxiliaryTopRightArea, rightArea.width > 0, window.frame.minX < rightArea.minX - 1 {
+            return true
+        }
+        if window.frame.minX < screen.frame.minX - 1 || window.frame.maxX > screen.frame.maxX + 1 {
+            return true
+        }
+        return false
+    }
+
+    private func scheduleAutoFitCheck(delay: TimeInterval) {
+        autoFitWorkItem?.cancel()
+        guard !hasWideExternalDisplay() else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.runAutoFitCheck()
+        }
+        autoFitWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func clearSavedStatusItemPositions() {
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("NSStatusItem Preferred Position") {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    private func runAutoFitCheck() {
+        if hasWideExternalDisplay() {
+            if autoFitShrinkStep != 0 {
+                autoFitShrinkStep = 0
+                applyDisplayMode()
+            }
+            return
+        }
+        guard hasVisibleMenuBar() else { return }
+        guard isStatusItemClipped() else { return }
+        if autoFitShrinkStep < MenuBarFitPlanner.maxShrinkStep {
+            autoFitShrinkStep += 1
+            let plan = MenuBarFitPlanner.plan(
+                preferredBarWidth: barItemWidth,
+                avatarMode: avatarMode,
+                shrinkStep: autoFitShrinkStep
+            )
+            fputs("[menubar] auto-fit step \(autoFitShrinkStep): barWidth=\(Int(plan.barWidth)) avatarScale=\(String(format: "%.2f", plan.avatarScale))\n", stderr)
+            applyDisplayMode()
+            scheduleAutoFitCheck(delay: 0.45)
+        } else if !hasResetStatusPositionForLayout {
+            fputs("[menubar] auto-fit resetting stale NSStatusItem preferred position\n", stderr)
+            clearSavedStatusItemPositions()
+            hasResetStatusPositionForLayout = true
+            autoFitShrinkStep = 0
+            buildMenu()
+            refreshFromDataFiles()
+        }
+    }
+
+    private func avatarAgents() -> [AgentAvatar] {
         let now = Date().timeIntervalSince1970
         var inputs = controllers.map { $0.avatarMoodInput(now: now) }
         if let deepseekController { inputs.append(deepseekController.avatarMoodInput(now: now)) }
         return zip(Self.avatarKinds, inputs).map { kind, input in
-            AvatarStripView.Agent(kind: kind, state: AgentMoodClassifier.classify(input))
+            AgentAvatar(kind: kind, state: AgentMoodClassifier.classify(input))
         }
     }
 
@@ -2623,8 +3116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         controllers.forEach { $0.refresh() }
         deepseekController?.refresh()
         barView.providers = controllers.map { $0.barState() }
-        avatarView.agents = avatarAgents()
-        avatarView.needsDisplay = true
+        barView.avatars = avatarMode ? avatarAgents() : []
         if !hasActiveModelAlert() {
             barView.alertFlashOn = true
         }
@@ -2689,10 +3181,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ) { [weak self] in self?.runHoverRefreshNow() },
             .button(title: "Restart", tint: nil) { [weak self] in self?.runHoverRestartApp() },
             .button(title: "Quit", tint: nil) { NSApp.terminate(nil) },
-            .button(title: avatarMode ? "Show Bars" : "Show Avatars", tint: nil) { [weak self] in
+            .iconButton(
+                title: avatarMode ? "Show Bars" : "Show Avatars",
+                symbolName: avatarMode ? "chart.bar.fill" : "face.smiling",
+                tint: nil,
+                toolTip: AgentMood.legendTooltip
+            ) { [weak self] in
                 self?.toggleDisplayMode()
                 self?.showUsageHover()
             },
+            .infoBadge(title: "Moods", symbolName: "info.circle", toolTip: AgentMood.legendTooltip),
             .slider(label: "Width", value: Double(barItemWidth), minValue: 10, maxValue: 120) { [weak self] newWidth in
                 self?.applyBarWidth(newWidth)
             },
@@ -2731,6 +3229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if !popover.isShown {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
+        popover.contentViewController?.view.window?.allowsToolTipsWhenApplicationIsInactive = true
         startHoverMousePolling()
         installHoverKeyMonitor()
     }
@@ -2753,6 +3252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func closeUsageHover() {
+        HoverTooltipPanel.shared.hide()
         cancelHideUsageHover()
         stopHoverMousePolling()
         hoverPopover?.performClose(nil)
@@ -2815,6 +3315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        HoverTooltipPanel.shared.hide()
         cancelHideUsageHover()
         stopHoverMousePolling()
         removeHoverKeyMonitor()

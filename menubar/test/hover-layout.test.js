@@ -342,9 +342,15 @@ test("uses concise Dashboard and Official usage page link titles and puts DeepSe
   assert.doesNotMatch(deepseekSource, /Open DeepSeek Usage Page/);
 });
 
-test("prefixes the weekly sparkline headline with 'weekly - ' for all providers", () => {
-  assert.match(source, /"weekly - \\\(usedPct\)% used — ⚠ exhausts in/);
-  assert.match(source, /"weekly - \\\(usedPct\)% used — ✓ resets in/);
+test("prefixes the weekly sparkline headline with 'weekly - ' and matches Five Hour font and color", () => {
+  assert.match(source, /func fmtDHM\(_ hours: CGFloat\) -> String/);
+  assert.match(source, /if days > 0 \{ return "\\\(days\)d \\\(remHours\)h \\\(mins\)m" \}/);
+  assert.match(source, /"weekly - \\\(usedPct\)% used — ⚠ exhausts in \\\(fmtDHM\(hoursToExhaustion\)\) · reset in \\\(fmtDHM\(hoursToReset\)\)"/);
+  assert.match(source, /"weekly - \\\(usedPct\)% used — ✓ reset in \\\(fmtDHM\(hoursToReset\)\)"/);
+  assert.doesNotMatch(source, /— before reset/);
+  assert.match(source, /headlineLabel\.font = NSFont\.systemFont\(ofSize: 12\)/);
+  assert.match(source, /headlineColor: model\.tint,/);
+  assert.doesNotMatch(source, /appendMenuItem\(primaryMenuItem, to: &rows, tint: theme\.tint\)\s*\{/);
 });
 
 test("uses a 4-color Google border and Gemini purple tint for Antigravity", () => {
@@ -361,6 +367,57 @@ test("uses a thick 2.5pt border for all menu bar agent cards and removes accurac
   assert.doesNotMatch(source, /struct AccuracyStatus/);
   assert.doesNotMatch(source, /Run accuracy check now/);
   assert.doesNotMatch(source, /accuracyMenuItem/);
+});
+
+test("frames each agent's progress bars and avatar inside one unified colored-border card", () => {
+  assert.match(source, /let cardWidth = columnWidth \+ slot/);
+  assert.match(source, /drawProvider\(x: originX, width: cardWidth, provider: provider, avatar: avatar\)/);
+  assert.match(source, /drawDeepSeekClock\(x: originX, width: cardWidth, avatar: avatar\)/);
+  assert.doesNotMatch(source, /private func drawAvatar\(/);
+});
+
+test("uses full menu bar height with side-only borders, icon toggle buttons, and 7-mood mouseover tooltip", () => {
+  assert.match(source, /let bgRect = NSRect\(x: x, y: 0, width: width, height: bounds\.height\)/);
+  assert.match(source, /let barH = max\(btn\.bounds\.height, NSStatusBar\.system\.thickness\)/);
+  assert.match(source, /symbolName: avatarMode \? "chart\.bar\.fill" : "face\.smiling"/);
+  assert.match(source, /toolTip: AgentMood\.legendTooltip/);
+  assert.match(source, /\.infoBadge\(title: "Moods", symbolName: "info\.circle", toolTip: AgentMood\.legendTooltip\)/);
+  assert.match(source, /final class HoverTooltipPanel/);
+  assert.match(source, /let minX = screenFrame\.minX \+ 8/);
+  assert.doesNotMatch(source, /max\(8, min\(anchorOnScreen\.minX/);
+  assert.match(source, /allowsToolTipsWhenApplicationIsInactive = true/);
+  const moodSource = fs.readFileSync(path.join(__dirname, "..", "Sources", "AgentMood.swift"), "utf8");
+  for (const label of ["小人心情说明", "活力", "满血", "忙碌", "犯困", "喝咖啡", "精疲力竭", "幽灵", "Energetic", "Recharged", "Busy", "Sleepy", "Coffee", "Exhausted", "Ghost"]) {
+    assert.match(moodSource, new RegExp(label));
+  }
+});
+
+test("draws wide hatless/footless avatars with large faces and oversized side props", () => {
+  const avatarSource = fs.readFileSync(path.join(__dirname, "..", "Sources", "AvatarView.swift"), "utf8");
+  assert.match(avatarSource, /static let gridWidth = 23/);
+  assert.match(avatarSource, /static let gridHeight = 14/);
+  assert.doesNotMatch(avatarSource, /var hat:/);
+  assert.match(avatarSource, /final class AgentSpritePreviewView: NSView/);
+  assert.match(avatarSource, /init\(state: AgentMoodState, kind: AgentKind = \.outline/);
+  assert.match(avatarSource, /if kind == \.outline/);
+  assert.match(source, /AgentSprite\.width\(forHeight: effectiveAvatarHeight\(barHeight: height, scale: scale\)\) \+ avatarGap/);
+  assert.match(source, /let spriteWidth = AgentSprite\.width\(forHeight: spriteHeight\)/);
+  assert.match(source, /makeMoodLegendView\(\)/);
+  assert.match(source, /AgentSpritePreviewView\(state: entry\.state/);
+});
+
+test("auto-shrinks when macOS hides or clips an overflowing status item and restores on screen change", () => {
+  assert.match(source, /enum MenuBarFitPlanner/);
+  assert.match(source, /private func hasWideExternalDisplay\(\) -> Bool/);
+  assert.match(source, /CGDisplayIsBuiltin/);
+  assert.match(source, /let effectiveStep = hasWideExternalDisplay\(\) \? 0 : autoFitShrinkStep/);
+  assert.match(source, /private func isStatusItemClipped\(\) -> Bool/);
+  assert.match(source, /window\.occlusionState\.contains\(\.visible\)/);
+  assert.match(source, /screen\.auxiliaryTopRightArea/);
+  assert.match(source, /private func hasVisibleMenuBar\(\) -> Bool/);
+  assert.match(source, /NSApplication\.didChangeScreenParametersNotification/);
+  assert.match(source, /NSWindow\.didChangeOcclusionStateNotification/);
+  assert.match(source, /clearSavedStatusItemPositions\(\)/);
 });
 
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);

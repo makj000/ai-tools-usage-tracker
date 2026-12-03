@@ -1,7 +1,73 @@
 import Foundation
 
+struct AgentMoodLegendEntry {
+    let state: AgentMoodState
+    let text: String
+    let isOverlay: Bool
+}
+
 enum AgentMood: String {
     case energetic, busy, sleepy, coffee, exhausted, recharged, ghost
+
+    static let legendEntries: [AgentMoodLegendEntry] = [
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .energetic, bandage: false, overtime: false),
+            text: "活力 Energetic — 空闲 <3h，额度 <70% (idle <3h, quota <70%)",
+            isOverlay: false
+        ),
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .recharged, bandage: false, overtime: false),
+            text: "满血 Recharged — 刚重置 <20m 且已用 <10% (fresh reset <20m, <10% used)",
+            isOverlay: false
+        ),
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .busy, bandage: false, overtime: false),
+            text: "忙碌 Busy — 最近 2h 有活动，额度 <70% (active in last 2h, quota <70%)",
+            isOverlay: false
+        ),
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .sleepy, bandage: false, overtime: false),
+            text: "犯困 Sleepy — 空闲 ≥3h (idle ≥3h)",
+            isOverlay: false
+        ),
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .coffee, bandage: false, overtime: false),
+            text: "喝咖啡 Coffee — 5h 额度 ≥70% 或 DeepSeek <$5 (5h ≥70% or DeepSeek <$5)",
+            isOverlay: false
+        ),
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .exhausted, bandage: false, overtime: false),
+            text: "精疲力竭 Exhausted — 5h ≥90% 或周满额或 DeepSeek <$1 (5h ≥90% / week 100% / <$1)",
+            isOverlay: false
+        ),
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .ghost, bandage: false, overtime: false),
+            text: "幽灵 Ghost — 数据过期 >2h (data stale >2h)",
+            isOverlay: false
+        ),
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .energetic, bandage: true, overtime: false),
+            text: "创可贴 Bandage — 周额度 ≥85% (weekly ≥85%)",
+            isOverlay: true
+        ),
+        AgentMoodLegendEntry(
+            state: AgentMoodState(mood: .exhausted, bandage: false, overtime: true),
+            text: "加班警告 Overtime — 满额仍在工作 (100% + active)",
+            isOverlay: true
+        ),
+    ]
+
+    static let legendTooltip = """
+    小人心情说明 / Avatar moods (7 states):
+    • 活力 Energetic (笑眼+金星) — 空闲 <3h，额度 <70% (idle <3h, quota <70%)
+    • 满血 Recharged (满格绿电池) — 刚重置 <20m 且已用 <10% (fresh reset <20m, <10% used)
+    • 忙碌 Busy (戴眼镜+写代码) — 最近 2h 有活动，额度 <70% (active in last 2h, quota <70%)
+    • 犯困 Sleepy (闭眼+Zzz) — 空闲 ≥3h (idle ≥3h)
+    • 喝咖啡 Coffee (端热咖啡) — 5h 额度 ≥70% 或 DeepSeek <$5 (5h ≥70% or DeepSeek <$5)
+    • 精疲力竭 Exhausted (X眼+红电池) — 5h ≥90% 或周满额或 DeepSeek <$1 (5h ≥90% / week 100% / <$1)
+    • 幽灵 Ghost (灰淡+问号) — 数据过期 >2h (data stale >2h)
+    叠加标记 Overlays: 粉红创可贴 bandage = 周额度 ≥85% · 黄色警告 overtime = 满额仍在工作 (100%)
+    """
 }
 
 struct AgentMoodState: Equatable {

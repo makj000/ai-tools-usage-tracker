@@ -1,170 +1,330 @@
 import AppKit
 
 enum AgentKind {
-    case claude, codex, antigravity, deepseek
+    case claude, codex, antigravity, deepseek, outline
 
-    var bodyColor: NSColor {
+    /// Antigravity's body is split into four quadrants matching its card border:
+    /// blue top-left, green top-right, yellow bottom-right, red bottom-left.
+    func bodyColor(col: Int, row: Int) -> NSColor {
         switch self {
         case .claude: return NSColor(calibratedRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
         case .codex: return NSColor(calibratedRed: 0.25, green: 0.55, blue: 0.95, alpha: 1)
-        case .antigravity: return NSColor(calibratedRed: 0.58, green: 0.42, blue: 0.98, alpha: 1)
         case .deepseek: return NSColor(calibratedRed: 0.30, green: 0.42, blue: 0.996, alpha: 1)
+        case .outline: return .clear
+        case .antigravity:
+            let left = col <= 6, top = row <= 7
+            switch (top, left) {
+            case (true, true): return NSColor(calibratedRed: 0.259, green: 0.522, blue: 0.957, alpha: 1)
+            case (true, false): return NSColor(calibratedRed: 0.204, green: 0.659, blue: 0.325, alpha: 1)
+            case (false, false): return NSColor(calibratedRed: 0.984, green: 0.737, blue: 0.020, alpha: 1)
+            case (false, true): return NSColor(calibratedRed: 0.918, green: 0.263, blue: 0.208, alpha: 1)
+            }
         }
     }
-
-    /// Rows 0-4 above the head: each agent's own silhouette cue.
-    var hat: [(Int, Int, Character)] {
-        switch self {
-        case .claude: // four-point spark
-            return [(5, 1, "B"), (6, 1, "B"), (4, 2, "B"), (5, 2, "B"), (6, 2, "B"), (7, 2, "B"), (5, 3, "B"), (6, 3, "B")]
-        case .codex: // antenna
-            return [(5, 1, "B"), (6, 1, "B"), (5, 2, "B"), (6, 2, "B"), (5, 3, "D"), (5, 4, "D")]
-        case .antigravity: // halo
-            return [(4, 1, "Y"), (5, 1, "Y"), (6, 1, "Y"), (7, 1, "Y"), (3, 2, "Y"), (8, 2, "Y"),
-                    (4, 3, "Y"), (5, 3, "Y"), (6, 3, "Y"), (7, 3, "Y")]
-        case .deepseek: // whale spout
-            return [(3, 1, "S"), (8, 1, "S"), (4, 2, "S"), (7, 2, "S"), (5, 3, "S"), (6, 3, "S"), (5, 4, "S"), (6, 4, "S")]
-        }
-    }
-
-    var floats: Bool { self == .antigravity }
 }
 
-/// Builds a 16x16 character grid for one agent; "." is transparent.
+/// Builds a wide 23x14 character grid (big head on the left, large mood prop on the right); "." is transparent.
+/// Hats/antennas and feet are omitted so the face and side prop fill nearly the full menu bar height.
 enum AgentSprite {
-    static let size = 16
+    static let gridWidth = 23
+    static let gridHeight = 14
+
+    static func width(forHeight height: CGFloat) -> CGFloat {
+        ceil(height * CGFloat(gridWidth) / CGFloat(gridHeight))
+    }
 
     private static let body = [
-        "................",
-        "................",
-        "................",
-        "................",
-        "................",
-        "...DDDDDD.......",
-        "..DBBBBBBD......",
-        ".DBBBBBBBBD.....",
-        ".DBBBBBBBBD.....",
-        ".DBBBBBBBBD.....",
-        ".DBBBBBBBBD.....",
-        ".DBBBBBBBBD.....",
-        ".DBBBBBBBBD.....",
-        "..DBBBBBBD......",
-        "...DDDDDD.......",
-        "...D....D.......",
+        ".......................",
+        "...DDDDDDDD............",
+        "..DBBBBBBBBD...........",
+        ".DBBBBBBBBBBD..........",
+        "DBBBBBBBBBBBBD.........",
+        "DBBBBBBBBBBBBD.........",
+        "DBBBBBBBBBBBBD.........",
+        "DBBBBBBBBBBBBD.........",
+        "DBBBBBBBBBBBBD.........",
+        "DBBBBBBBBBBBBD.........",
+        "DBBBBBBBBBBBBD.........",
+        ".DBBBBBBBBBBD..........",
+        "..DBBBBBBBBD...........",
+        "...DDDDDDDD............",
     ]
 
     static func grid(kind: AgentKind, state: AgentMoodState, frame: Int) -> [[Character]] {
         var g = body.map { Array($0) }
         let ghost = state.mood == .ghost
-        if kind.floats || ghost { g[15] = Array(repeating: ".", count: size) }
-
-        func put(_ points: [(Int, Int, Character)], dy: Int = 0) {
-            for (x, y, c) in points where y + dy >= 0 && y + dy < size {
-                g[y + dy][x] = c
-            }
-        }
-
-        if !ghost { put(kind.hat) }
         let alt = frame % 2 == 1
 
-        switch state.mood {
-        case .energetic, .recharged:
-            put([(4, 8, "K"), (4, 9, "K"), (7, 8, "K"), (7, 9, "K"),
-                 (4, 11, "K"), (7, 11, "K"), (5, 12, "K"), (6, 12, "K")])
-            if state.mood == .recharged {
-                put([(13, 4, "Y"), (12, 5, "Y"), (13, 5, "Y"), (12, 6, "Y"), (13, 6, "Y"), (14, 6, "Y"), (13, 7, "Y"), (12, 8, "Y")])
-            } else if alt {
-                put([(13, 3, "Y"), (12, 4, "Y"), (14, 4, "Y"), (13, 5, "Y")])
+        func stamp(_ lines: [String], x ox: Int, y oy: Int) {
+            for (dy, line) in lines.enumerated() {
+                let y = oy + dy
+                guard y >= 0 && y < gridHeight else { continue }
+                for (dx, ch) in line.enumerated() where ch != "." {
+                    let x = ox + dx
+                    guard x >= 0 && x < gridWidth else { continue }
+                    g[y][x] = ch
+                }
             }
-        case .busy:
-            put([(4, 8, "K"), (4, 9, "K"), (7, 8, "K"), (7, 9, "K"), (5, 12, "K"), (6, 12, "K")])
-            put([(11, 6, "S"), (11, 7, "S"), (12, 7, "S")], dy: alt ? 1 : 0)
-        case .sleepy:
-            put([(3, 9, "K"), (4, 9, "K"), (7, 9, "K"), (8, 9, "K"), (5, 12, "K")])
-            put([(11, 2, "Z"), (12, 2, "Z"), (13, 2, "Z"), (14, 2, "Z"), (13, 3, "Z"), (12, 4, "Z"),
-                 (11, 5, "Z"), (12, 5, "Z"), (13, 5, "Z"), (14, 5, "Z")],
-                dy: alt ? -1 : 0)
-        case .coffee:
-            put([(4, 8, "D"), (7, 8, "D"), (4, 9, "K"), (7, 9, "K"), (5, 12, "K"), (6, 12, "K")])
-            put([(11, 10, "K"), (12, 10, "K"), (13, 10, "K"),
-                 (11, 11, "C"), (12, 11, "C"), (13, 11, "C"), (14, 11, "C"),
-                 (11, 12, "C"), (12, 12, "C"), (13, 12, "C"), (14, 12, "C"),
-                 (11, 13, "C"), (12, 13, "C"), (13, 13, "C")])
-            put(alt ? [(12, 8, "G"), (13, 7, "G")] : [(12, 7, "G"), (13, 8, "G")])
-        case .exhausted:
-            put([(3, 9, "K"), (4, 9, "K"), (7, 9, "K"), (8, 9, "K"),
-                 (5, 11, "K"), (6, 11, "K"), (5, 12, "K"), (6, 12, "K"), (11, 7, "S"), (11, 8, "S")])
-            if !alt {
-                put([(11, 12, "R"), (12, 12, "R"), (13, 12, "R"),
-                     (11, 13, "R"), (13, 13, "R"), (14, 13, "R"),
-                     (11, 14, "R"), (12, 14, "R"), (13, 14, "R")])
-            }
-        case .ghost:
-            for y in 0..<size {
-                for x in 0..<size where g[y][x] == "B" || g[y][x] == "D" { g[y][x] = "Z" }
-            }
-            put([(4, 8, "K"), (4, 9, "K"), (7, 8, "K"), (7, 9, "K"), (5, 11, "K"), (6, 11, "K")])
         }
 
-        if state.bandage && !ghost { put([(6, 6, "P"), (7, 6, "W"), (8, 6, "P")]) }
-        if state.overtime && !ghost { put([(12, 1, "Y"), (13, 1, "Y"), (14, 1, "Y"), (12, 2, "Y"), (13, 2, "K"), (14, 2, "Y"), (12, 3, "Y"), (13, 3, "Y"), (14, 3, "Y")]) }
-        if state.mood == .energetic && alt && !kind.floats {
+        switch state.mood {
+        case .energetic:
+            // Joyful ^ ^ eyes + wide white-toothed grin + chunky gold 5-point star.
+            stamp([
+                ".KK....KK.",
+                "K..K..K..K",
+                "..........",
+                ".KKKKKKKK.",
+                "..KWWWWK..",
+                "...KKKK...",
+            ], x: 2, y: 5)
+            stamp(alt ? [
+                "...OO...",
+                "..OYYO..",
+                "OOOYYOOO",
+                "OYYYYYYO",
+                ".OYYYYO.",
+                ".OYYYYO.",
+                "OYYOOYYO",
+                "OO....OO",
+            ] : [
+                "...OO...",
+                "..OYYO..",
+                "OOOYYOOO",
+                "OYYWYYYO",
+                ".OYYYYO.",
+                ".OYYYYO.",
+                "OYYOOYYO",
+                "OO....OO",
+            ], x: 15, y: 3)
+        case .recharged:
+            // Bright gleaming eyes + smile + 100% full green charging battery.
+            stamp([
+                ".KK....KK.",
+                ".KW....KW.",
+                ".KK....KK.",
+                "..........",
+                "..K....K..",
+                "...KKKK...",
+            ], x: 2, y: 5)
+            let gFill = alt ? "M" : "E"
+            let bolt = alt ? "Y" : "W"
+            stamp([
+                "..KKK...",
+                "KKKKKKK.",
+                "K\(gFill)\(gFill)\(gFill)\(gFill)\(bolt)K.",
+                "K\(gFill)\(gFill)\(gFill)\(bolt)\(bolt)K.",
+                "K\(gFill)\(gFill)\(bolt)\(bolt)\(bolt)K.",
+                "K\(bolt)\(bolt)\(bolt)\(bolt)\(bolt)K.",
+                "K\(bolt)\(bolt)\(bolt)\(gFill)\(gFill)K.",
+                "K\(bolt)\(bolt)\(gFill)\(gFill)\(gFill)K.",
+                "K\(bolt)\(gFill)\(gFill)\(gFill)\(gFill)K.",
+                "K\(gFill)\(gFill)\(gFill)\(gFill)\(gFill)K.",
+                "KKKKKKK.",
+            ], x: 15, y: 2)
+        case .busy:
+            // Black-rimmed coder glasses looking at a live coding laptop.
+            stamp([
+                ".KKKK..KKKK.",
+                "KKWWKKKKWWKK",
+                ".KWKK..KWKK.",
+                ".KKKK..KKKK.",
+                "............",
+                "....KKKK....",
+            ], x: 1, y: 5)
+            stamp(alt ? [
+                ".KKKKKK.",
+                "KNNNNNNK",
+                "KNEEENNK",
+                "KNSSTTNK",
+                "KNEEEENK",
+                "KNNNNNNK",
+                ".KKKKKK.",
+                "KKKKKKKK",
+                "KLLLLLLK",
+                "KKKKKKKK",
+            ] : [
+                ".KKKKKK.",
+                "KNNNNNNK",
+                "KNSSTNNK",
+                "KNEEEENK",
+                "KNSSNNNK",
+                "KNNNNNNK",
+                ".KKKKKK.",
+                "KKKKKKKK",
+                "KLLLLLLK",
+                "KKKKKKKK",
+            ], x: 15, y: 2)
+        case .sleepy:
+            stamp([
+                "KKKK..KKKK",
+                "..........",
+                "....KK....",
+                "....KK....",
+            ], x: 2, y: 7)
+            stamp([
+                "..IIIIII",
+                "......II",
+                ".....II.",
+                "....II..",
+                "...II...",
+                "..IIIIII",
+                "........",
+                "IIII....",
+                "..II....",
+                ".II.....",
+                "IIII....",
+            ], x: 15, y: alt ? 0 : 1)
+        case .coffee:
+            stamp([
+                "KKKK..KKKK",
+                ".KK....KK.",
+                "..........",
+                "..........",
+                "...KKKK...",
+            ], x: 2, y: 6)
+            stamp(alt ? [
+                ".G..G...",
+                "..G..G..",
+                ".G..G...",
+            ] : [
+                "..G..G..",
+                ".G..G...",
+                "..G..G..",
+            ], x: 15, y: 1)
+            stamp([
+                "KKKKKK..",
+                "KCCCCK..",
+                "KCCCCKKK",
+                "KCLCCK.K",
+                "KCLCCK.K",
+                "KCCCCKKK",
+                "KCCCCK..",
+                ".KKKK...",
+            ], x: 15, y: 5)
+        case .exhausted:
+            stamp([
+                "K.K....K.K",
+                ".K......K.",
+                "K.K....K.K",
+                "..........",
+                "...KKKK...",
+                "..K....K..",
+            ], x: 2, y: 5)
+            let fill = alt ? "WWWWW" : "RRRRR"
+            if state.overtime {
+                stamp([
+                    "..KKK...",
+                    "KKKKKKK.",
+                    "KWWWWWK.",
+                    "KWWWWWK.",
+                    "KWWWWWK.",
+                    "K\(fill)K.",
+                    "K\(fill)K.",
+                    "KKKKKKK.",
+                ], x: 15, y: 6)
+            } else {
+                stamp([
+                    "..KKK...",
+                    "KKKKKKK.",
+                    "KWWWWWK.",
+                    "KWWWWWK.",
+                    "KWWWWWK.",
+                    "KWWWWWK.",
+                    "KWWWWWK.",
+                    "K\(fill)K.",
+                    "K\(fill)K.",
+                    "K\(fill)K.",
+                    "KKKKKKK.",
+                ], x: 15, y: 2)
+            }
+        case .ghost:
+            for y in 0..<gridHeight {
+                for x in 0..<gridWidth {
+                    if kind == .outline {
+                        if g[y][x] == "D" { g[y][x] = "Z" }
+                    } else if g[y][x] == "B" || g[y][x] == "D" {
+                        g[y][x] = "Z"
+                    }
+                }
+            }
+            stamp([
+                ".KK....KK.",
+                ".KK....KK.",
+                ".KK....KK.",
+                "..........",
+                "...KKKK...",
+                "...K..K...",
+                "...KKKK...",
+            ], x: 2, y: 5)
+            stamp([
+                ".KKKK.",
+                "KK..KK",
+                "....KK",
+                "...KK.",
+                "..KK..",
+                "..KK..",
+                "......",
+                "..KK..",
+                "..KK..",
+            ], x: 16, y: 2)
+        }
+
+        if state.bandage && !ghost {
+            stamp([
+                "PPWWPP",
+                "PPWWPP",
+            ], x: 5, y: 2)
+        }
+        if state.overtime && !ghost {
+            stamp([
+                ".KKKKK.",
+                "KYYKYYK",
+                "KYYKYYK",
+                "KYYYYYK",
+                "KYYKYYK",
+                ".KKKKK.",
+            ], x: 15, y: 0)
+        }
+        if state.mood == .energetic && alt {
             // Small hop: shift the whole sprite up one pixel.
             g.removeFirst()
-            g.append(Array(repeating: ".", count: size))
+            g.append(Array(repeating: ".", count: gridWidth))
         }
         return g
     }
 }
 
-final class AvatarStripView: NSView {
-    struct Agent {
-        let kind: AgentKind
-        let state: AgentMoodState
-    }
+struct AgentAvatar {
+    let kind: AgentKind
+    let state: AgentMoodState
+}
 
-    static let gap: CGFloat = 3
-    static func preferredWidth(count: Int) -> CGFloat {
-        CGFloat(count) * CGFloat(AgentSprite.size) + gap * CGFloat(max(count - 1, 0))
-    }
-
-    var agents: [Agent] = []
-    var frameIndex = 0
-    var onMouseEntered: (() -> Void)?
-    var onMouseExited: (() -> Void)?
-    private var trackingAreaRef: NSTrackingArea?
-
-    override func updateTrackingAreas() {
-        if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(area)
-        trackingAreaRef = area
-        super.updateTrackingAreas()
-    }
-
-    override func mouseEntered(with event: NSEvent) { onMouseEntered?() }
-    override func mouseExited(with event: NSEvent) { onMouseExited?() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let pixel: CGFloat = 1
-        let spriteH = CGFloat(AgentSprite.size) * pixel
-        let top = (bounds.height + spriteH) / 2
-        for (idx, agent) in agents.enumerated() {
-            let originX = CGFloat(idx) * (CGFloat(AgentSprite.size) * pixel + Self.gap)
-            let grid = AgentSprite.grid(kind: agent.kind, state: agent.state, frame: frameIndex)
-            let alpha: CGFloat = agent.state.mood == .ghost ? 0.55 : 1
-            for (row, line) in grid.enumerated() {
-                for (col, ch) in line.enumerated() {
-                    guard let color = color(for: ch, kind: agent.kind, mood: agent.state.mood) else { continue }
-                    color.withAlphaComponent(alpha).setFill()
-                    NSRect(x: originX + CGFloat(col) * pixel, y: top - CGFloat(row + 1) * pixel, width: pixel, height: pixel).fill()
-                }
+extension AgentSprite {
+    /// Draws the sprite filling `rect`'s height with square grid pixels, snapped to device pixels.
+    static func draw(_ avatar: AgentAvatar, frame: Int, in rect: NSRect, view: NSView) {
+        let pixel = rect.height / CGFloat(gridHeight)
+        let grid = grid(kind: avatar.kind, state: avatar.state, frame: frame)
+        let alpha: CGFloat = avatar.state.mood == .ghost ? 0.55 : 1
+        for (row, line) in grid.enumerated() {
+            for (col, ch) in line.enumerated() {
+                guard let color = color(for: ch, kind: avatar.kind, mood: avatar.state.mood, col: col, row: row) else { continue }
+                color.withAlphaComponent(alpha).setFill()
+                let cell = NSRect(x: rect.minX + CGFloat(col) * pixel, y: rect.maxY - CGFloat(row + 1) * pixel, width: pixel, height: pixel)
+                view.backingAlignedRect(cell, options: .alignAllEdgesNearest).fill()
             }
         }
     }
 
-    private func color(for ch: Character, kind: AgentKind, mood: AgentMood) -> NSColor? {
-        var bodyColor = kind.bodyColor
+    private static func color(for ch: Character, kind: AgentKind, mood: AgentMood, col: Int, row: Int) -> NSColor? {
+        if kind == .outline {
+            switch ch {
+            case "B": return nil
+            case "D": return NSColor(white: 0.08, alpha: 1)
+            default: break
+            }
+        }
+        var bodyColor = kind.bodyColor(col: col, row: row)
         if mood == .exhausted {
             bodyColor = bodyColor.blended(withFraction: 0.45, of: .gray) ?? bodyColor
         }
@@ -173,13 +333,57 @@ final class AvatarStripView: NSView {
         case "D": return bodyColor.blended(withFraction: 0.45, of: .black)
         case "K": return NSColor(white: 0.08, alpha: 1)
         case "W": return .white
-        case "C": return NSColor(calibratedRed: 0.55, green: 0.33, blue: 0.20, alpha: 1)
-        case "S": return NSColor(calibratedRed: 0.40, green: 0.75, blue: 1.0, alpha: 1)
-        case "P": return NSColor(calibratedRed: 1.0, green: 0.62, blue: 0.70, alpha: 1)
-        case "Y": return NSColor(calibratedRed: 1.0, green: 0.80, blue: 0.15, alpha: 1)
-        case "Z", "G": return NSColor(white: 0.62, alpha: 1)
+        case "C": return NSColor(calibratedRed: 0.52, green: 0.28, blue: 0.14, alpha: 1)
+        case "L": return NSColor(calibratedRed: 0.95, green: 0.86, blue: 0.72, alpha: 1)
+        case "E": return NSColor(calibratedRed: 0.10, green: 0.72, blue: 0.28, alpha: 1)
+        case "M": return NSColor(calibratedRed: 0.22, green: 0.88, blue: 0.36, alpha: 1)
+        case "N": return NSColor(calibratedRed: 0.10, green: 0.14, blue: 0.24, alpha: 1)
+        case "S": return NSColor(calibratedRed: 0.35, green: 0.78, blue: 1.0, alpha: 1)
+        case "T": return NSColor(calibratedRed: 0.08, green: 0.45, blue: 0.85, alpha: 1)
+        case "I": return NSColor(calibratedRed: 0.28, green: 0.34, blue: 0.58, alpha: 1)
+        case "P": return NSColor(calibratedRed: 1.0, green: 0.50, blue: 0.62, alpha: 1)
+        case "Y": return NSColor(calibratedRed: 1.0, green: 0.84, blue: 0.12, alpha: 1)
+        case "O": return NSColor(calibratedRed: 0.85, green: 0.48, blue: 0.0, alpha: 1)
+        case "G": return NSColor(white: 0.42, alpha: 1)
+        case "Z": return NSColor(white: 0.58, alpha: 1)
         case "R": return .systemRed
         default: return nil
         }
+    }
+}
+
+/// Renders one pixel-art avatar inside a white pill for the hover mood-legend tooltip.
+final class AgentSpritePreviewView: NSView {
+    private let avatar: AgentAvatar
+    private let frameIndex: Int
+
+    init(state: AgentMoodState, kind: AgentKind = .outline, frameIndex: Int = 0, spriteHeight: CGFloat = 20) {
+        self.avatar = AgentAvatar(kind: kind, state: state)
+        self.frameIndex = frameIndex
+        let spriteW = AgentSprite.width(forHeight: spriteHeight)
+        super.init(frame: NSRect(x: 0, y: 0, width: spriteW + 6, height: spriteHeight + 4))
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
+        NSColor.white.setFill()
+        card.fill()
+        NSColor(white: 0.82, alpha: 1).setStroke()
+        card.lineWidth = 1
+        card.stroke()
+
+        let spriteH = bounds.height - 4
+        let spriteW = AgentSprite.width(forHeight: spriteH)
+        let spriteRect = NSRect(
+            x: (bounds.width - spriteW) / 2,
+            y: (bounds.height - spriteH) / 2,
+            width: spriteW,
+            height: spriteH
+        )
+        AgentSprite.draw(avatar, frame: frameIndex, in: spriteRect, view: self)
     }
 }

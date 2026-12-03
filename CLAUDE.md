@@ -152,15 +152,23 @@ On-demand bug fixing from the menu bar's hover popover — no terminal needed. C
 - **Menu bar surface** (`menubar/Sources/main.swift`): hover popover shows a result row (`DebugStatus.resultTitle()`, click opens `last-diff.txt`) plus a "Debug Issue" / "Investigating…" / "Describe the bug…" action button (`debugActionTapped`); `needs_description` pops an `NSAlert` text field and re-runs with `--description`.
 - **Gitignored**: `debug/{status.json,history.jsonl,last-diff.txt,.codex-last-message.txt}`.
 
-### Menu Bar Avatars (`menubar/Sources/AgentMood.swift`, `AvatarView.swift`)
+### Menu Bar Avatars (`menubar/Sources/AgentMood.swift`, `AvatarView.swift`, `main.swift`)
 
-The menu bar item has two display modes, toggled with the "Show Avatars" / "Show Bars" button in the hover popover and persisted in `UserDefaults` (`avatarMode`). Bars mode is the original `CombinedBarView`. Avatars mode replaces it with `AvatarStripView`, four 16×16 pixel sprites (Claude, Codex, Antigravity, DeepSeek) drawn in code at 1pt per pixel; the item is a fixed 73pt wide in this mode, and the Width slider only affects bars mode.
+The menu bar item has two display modes, toggled with an SF Symbol icon button ("Show Avatars" / "Show Bars") alongside an `ⓘ Moods` legend badge in the hover popover and persisted in `UserDefaults` (`avatarMode`, default **on**). In avatars mode `CombinedBarView` frames each agent's progress bars (or DeepSeek 24h clock) and its pixel avatar inside one unified full-height opaque white card with `2.5pt` left/right colored side borders only (no top/bottom border so the avatar fills the full menu bar height; Antigravity splits its left/right side borders into four Google quadrant colors).
 
-- **Mood classification** (`AgentMoodClassifier.classify`, pure and unit-tested), in priority order: `ghost` if `updatedAt` is missing or older than 2h; `exhausted` if the 5h window is ≥ 90% used or the weekly quota is ≥ 100%; `coffee` if the window is ≥ 70%; `recharged` if the window started under 20 min ago and is < 10% used; `busy` if the latest non-empty hourly bucket started under 2h ago (that is, the current or previous hour); `sleepy` if there was no activity for ≥ 3h; otherwise `energetic`.
-- **Accessories**: a bandage when weekly usage is ≥ 85%; an "overtime" coin when the agent is busy with the window or the weekly quota at 100% (burning extra credits).
-- **Inputs** come from existing menu-bar JSON only: `primary`/`secondary` used percentages, `primary.startEpoch`, and `weeklySpark.hourly` (Claude/Codex/Antigravity). DeepSeek has no window, so its USD balance stands in: < $1 counts as exhausted, < $5 as coffee; its activity comes from `usage.hourly`.
-- **Animation**: two frames, flipped by a 1s timer only while avatars mode is on (hop, sweat drop, rising Z, steam, blinking battery).
-- Each agent has its own colour and top feature: Claude a spark, Codex an antenna, Antigravity a halo (and no feet, since it floats), DeepSeek a whale spout.
+- **Wide hatless/footless sprite (`23×14`)**: omits hats/antennas and feet so the face (`14×13`) and dedicated right-side mood prop (`8×14`) fill nearly the full menu bar height (capped at `28pt` on tall notched displays). Each agent is identified by card position + body color (Claude terracotta, Codex blue, Antigravity 4-color Google quadrants, DeepSeek indigo).
+- **Mood classification & visuals** (`AgentMoodClassifier.classify`, pure and unit-tested), in priority order:
+  - `ghost` (`updatedAt` missing or > 2h stale): faded translucent gray startled face + `?`
+  - `exhausted` (5h ≥ 90% or weekly ≥ 100%, DeepSeek < $1): desaturated `X X` frown face + blinking empty red battery
+  - `coffee` (5h ≥ 70%, DeepSeek < $5): heavy-lidded face + brown coffee mug with handle and rising steam
+  - `recharged` (5h started < 20m ago and < 10% used): gleaming smile + 100% full emerald-green charging battery with pulsing bolt
+  - `busy` (latest non-empty hourly bucket < 2h ago): black-rimmed coder glasses looking at a live-typing dark-screen laptop
+  - `sleepy` (no activity ≥ 3h): flat closed `- -` eyes + yawn `o` + floating dark-indigo `Z/z`
+  - `energetic` (otherwise): curved `^ ^` eyes + white-toothed grin + chunky gold 5-point star (hops on alt frame)
+- **Overlays**: pink/white forehead bandage when weekly usage is ≥ 85%; yellow/black `!` overtime badge stacked above the battery when busy at 100% window or weekly quota.
+- **Visual mood legend tooltip (`HoverTooltipPanel`, `AgentSpritePreviewView`)**: hovering over the `Show Bars`/`Show Avatars` button or `ⓘ Moods` badge displays a non-activating floating panel clamped to the active monitor's `visibleFrame` (supporting multi-monitor negative coordinates), rendering each of the 7 moods and 2 overlays using neutral outline-only (`AgentKind.outline`) transparent-face sprites next to bilingual Chinese + English descriptions.
+- **Overflow auto-fit (`MenuBarFitPlanner`)**: when no wide non-notched external display (`≥1280pt`, non-built-in) is connected, monitors window visibility/occlusion and `auxiliaryTopRightArea` notch clipping, stepping down bar width then avatar scale across 5 tiers (and clearing stale `NSStatusItem Preferred Position` keys if still clipped) without modifying the user's saved `barItemWidth` slider preference; automatically restores full size when a wide external monitor is connected.
+- **Inputs & animation**: reads existing menu-bar JSON (`primary`/`secondary`, `primary.startEpoch`, `weeklySpark.hourly`; DeepSeek balance + `usage.hourly`). Two animation frames flipped by a 1s timer while avatars mode is on.
 
 ### History Enrichment (server-side)
 

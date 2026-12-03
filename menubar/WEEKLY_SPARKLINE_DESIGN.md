@@ -13,10 +13,10 @@ design replaces that line with a drawn sparkline view showing the whole current
 
 ## Visual spec
 
-- **Headline countdown**, above the chart, states whichever finishes first:
-  - `⚠ exhausts in 18h 33m — before reset` (amber) when projected pace would hit
+- **Headline countdown**, above the chart, rendered in the same `12pt` regular font and provider tint color as the Five Hour row, showing `d/h/m` countdowns:
+  - `weekly - X% used — ⚠ exhausts in Xd Yh Zm · reset in Xd Yh Zm` when projected pace would hit
     the ceiling before the window resets
-  - `✓ resets in Xh Ym` (blue) when the reset will come first
+  - `weekly - X% used — ✓ reset in Xd Yh Zm` when the reset will come first
   - A secondary line gives both clock times: `at this pace, ~Fri 8:33 AM · resets
     Sat 6:14 AM (21h 41m later)`. The reset time is read from the real reset
     epoch — **never assumed to be midnight**.
