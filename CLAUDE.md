@@ -129,32 +129,38 @@ Optional JSON file read by build.js on every build. Supported fields:
 - `usageCreditsBalance` — legacy manual snapshot of claude.ai's "Usage credits → Current balance" figure (number, USD). Avoid setting this unless the value is clearly labeled as manual; the menu-bar item should normally link to live usage via `usageCreditsUrl` instead of displaying a stale amount.
 - `usageCreditsUrl` — URL opened when the Usage Credits menu-bar line is clicked; should point at the live Claude usage page (`https://claude.ai/settings/usage`), not a static Artifact. `reconciliationUrl` is still accepted as a legacy fallback.
 
-### Accuracy Inspector (`accuracy/`)
+### Credits & Resets (`accuracy/`)
 
-A self-rescheduling subsystem that keeps the menu-bar estimates honest against the official usage pages. Lives in the top-level `accuracy/` dir (parallel to `claude/`, `codex/`, `menubar/`).
+Hourly browser-backed refresh for live credit balances, spend controls, and spendable usage-limit resets (the older accuracy-checker scripts `inspect.js`/`scrape.js`/`expected.js` were removed now that Claude, Codex, and Antigravity all read exact official percentages locally).
 
 Codex menu-bar 5h usage is percentage-first and uses the same direction as Claude: `% used`. Use the official 5-hour usage-page value when present, normalized to used; otherwise show an estimated `% used (est.)` value whenever a 5h window anchor can be derived. Do not show token-only text for the Codex 5h row when a 5h window exists.
 
 Codex 菜单栏的 5 小时用量必须优先显示百分比，并且和 Claude 使用同一个方向：`% used`。有官方 5 小时用量页数据时使用官方值，并统一转换成已用百分比；否则只要能推导出 5 小时窗口锚点，就显示估算的 `% used (est.)`。当 5 小时窗口存在时，不要在 Codex 5h 行只显示 token 文本。
 
-- `scrape.js` — Playwright persistent-context scraper. `--login` opens a headed window to sign into `claude.ai` + `chatgpt.com` once; thereafter headless. Captures visible text + full-page screenshot per provider into `accuracy/snapshots/`, sets a `loginWall` flag, writes `snapshots/latest.json`. It deliberately does **not** parse numbers — extraction is delegated to the agent so it survives page redesigns.
-- `expected.js` — reads the per-provider menubar JSON the Swift app shows (`~/.claude/claude-tracker-menubar.json`, `~/.codex/codex-tracker-menubar.json`) and normalizes the displayed window/weekly metrics for comparison. Codex and Claude menu-bar data both show `% used`; official pages may still label values as remaining and must be normalized before comparison.
-- `prompt.md` — agent instructions: normalize used-vs-remaining, compute per-metric `delta_pp`, flag `off` when `|delta| > 5`pp, prefer config-seed calibration over code edits, run tests and revert on failure, emit a strict JSON verdict.
-- `inspect.js` — orchestrator: scrape → invoke local `claude` CLI headless (`-p … --output-format json`; `--dangerously-skip-permissions` in fix mode, read-only tools in `--dry-run`) → record verdict to `history.jsonl` → write per-provider `*-accuracy.json` (read by the menu bar) → adaptive reschedule into `state.json`. Flags: `--once`, `--dry-run`, `--no-scrape`, `--mock-agent <verdict.json>` (test hook).
-- **Adaptive cadence**: blends the agent's `proposedNextIntervalHours` with an EWMA over recent `history.jsonl` discrepancy magnitude + off-rate; clamped to `[MIN_HOURS=2, MAX_HOURS=168]`. Calm runs grow the interval geometrically (≤1.5×, never shrinking); large/frequent gaps pull toward 2h. Bounds live in `accuracy/lib/paths.js`.
-- **Scheduling**: `com.ai-tools-usage-tracker.accuracy.plist` fires `accuracy/run_inspect.sh` hourly; the script early-exits until `state.json.nextRunAt`, so the effective cadence is agent-chosen without rewriting the plist. `--force` bypasses the gate (used by the menu bar's "Run accuracy check now"). `install_launch_agent.sh` installs both this and the menubar agent.
-- **Menu bar surface** (`menubar/Sources/main.swift`): `AccuracyStatus` decodes `*-accuracy.json`; each provider shows an `Accuracy: ✓/⚠/🔑 …` item + a "Run accuracy check now" action that shells `run_inspect.sh --force`.
+- `lib/browser.js` — shared Playwright CDP/bundled browser attach helpers used by `credits.js` and `credits_control.js`.
+- `credits.js` — run hourly by `com.ai-tools-usage-tracker.accuracy.plist` (`accuracy/run_inspect.sh`); refreshes Claude Usage credits, API credits, and spendable "Limit resets" for Claude and Codex into `~/.claude/claude-credits.json` (`resets.{claude,codex}` as `{available, expiries (epoch s), asOf, status}`). Failed scrapes keep the last good values with their old `asOf` and a non-ok `status`.
+- `credits_control.js` / `run_credits_control.sh` — applies on-demand spend-control edits (usage-credits switch, monthly cap, API monthly cap) from the Claude menu bar section.
 - **Gitignored**: `accuracy/{node_modules,snapshots,state.json,history.jsonl,.browser-profile}`.
 
 ### Debug Assistant (`debug/`)
 
 On-demand bug fixing from the menu bar's hover popover — no terminal needed. Click "Debug Issue"; it tries to find and fix the problem itself first, and only asks you to describe it if it can't tell what's wrong.
 
-- `inspect.js` — orchestrator: picks whichever CLI (`claude` or `codex`) has more headroom left in its current 5-hour window (read from `~/.claude/claude-tracker-menubar.json` / `~/.codex/codex-tracker-menubar.json`, via `pickAgent()` in `lib/paths.js`), builds a prompt from recent `claude/data/events.jsonl`, `accuracy/history.jsonl`, `git status`, and both providers' menu-bar JSON, invokes the picked agent scoped to this repo, and writes the verdict to `status.json`. Flags: `--description "..."`, `--mock-agent <verdict.json>` (test hook).
+- `inspect.js` — orchestrator: picks whichever CLI (`claude` or `codex`) has more headroom left in its current 5-hour window (read from `~/.claude/claude-tracker-menubar.json` / `~/.codex/codex-tracker-menubar.json`, via `pickAgent()` in `lib/paths.js`), builds a prompt from recent `claude/data/events.jsonl`, `git status`, and both providers' menu-bar JSON, invokes the picked agent scoped to this repo, and writes the verdict to `status.json`. Flags: `--description "..."`, `--mock-agent <verdict.json>` (test hook).
 - `prompt.md` — agent instructions: investigate first without a description (must say `needs_description` rather than guess), fix minimally and scoped, verify with the relevant test suite, revert on failure, leave successful fixes **uncommitted** for the user to review, emit a strict JSON verdict.
 - **Agent invocation is scoped, not `--dangerously-skip-permissions`**: `claude` gets an explicit `--allowedTools` allowlist (read/edit/write + `node`/`npm test`/`swift build`/`git diff`/`git status`/`git checkout`); `codex` runs `-s workspace-write` with `--output-last-message` for structured output.
 - **Menu bar surface** (`menubar/Sources/main.swift`): hover popover shows a result row (`DebugStatus.resultTitle()`, click opens `last-diff.txt`) plus a "Debug Issue" / "Investigating…" / "Describe the bug…" action button (`debugActionTapped`); `needs_description` pops an `NSAlert` text field and re-runs with `--description`.
 - **Gitignored**: `debug/{status.json,history.jsonl,last-diff.txt,.codex-last-message.txt}`.
+
+### Menu Bar Avatars (`menubar/Sources/AgentMood.swift`, `AvatarView.swift`)
+
+The menu bar item has two display modes, toggled with the "Show Avatars" / "Show Bars" button in the hover popover and persisted in `UserDefaults` (`avatarMode`). Bars mode is the original `CombinedBarView`. Avatars mode replaces it with `AvatarStripView`, four 16×16 pixel sprites (Claude, Codex, Antigravity, DeepSeek) drawn in code at 1pt per pixel; the item is a fixed 73pt wide in this mode, and the Width slider only affects bars mode.
+
+- **Mood classification** (`AgentMoodClassifier.classify`, pure and unit-tested), in priority order: `ghost` if `updatedAt` is missing or older than 2h; `exhausted` if the 5h window is ≥ 90% used or the weekly quota is ≥ 100%; `coffee` if the window is ≥ 70%; `recharged` if the window started under 20 min ago and is < 10% used; `busy` if the latest non-empty hourly bucket started under 2h ago (that is, the current or previous hour); `sleepy` if there was no activity for ≥ 3h; otherwise `energetic`.
+- **Accessories**: a bandage when weekly usage is ≥ 85%; an "overtime" coin when the agent is busy with the window or the weekly quota at 100% (burning extra credits).
+- **Inputs** come from existing menu-bar JSON only: `primary`/`secondary` used percentages, `primary.startEpoch`, and `weeklySpark.hourly` (Claude/Codex/Antigravity). DeepSeek has no window, so its USD balance stands in: < $1 counts as exhausted, < $5 as coffee; its activity comes from `usage.hourly`.
+- **Animation**: two frames, flipped by a 1s timer only while avatars mode is on (hop, sweat drop, rising Z, steam, blinking battery).
+- Each agent has its own colour and top feature: Claude a spark, Codex an antenna, Antigravity a halo (and no feet, since it floats), DeepSeek a whale spout.
 
 ### History Enrichment (server-side)
 
@@ -186,6 +192,7 @@ npm test          # Run all tests (39 JS + 7 Python)
 
 - `test/build.test.js`: Tests for getPricing, calcCost, zeroCounts/addCounts, slugToPath, isRealPrompt, extractPromptText, enrichHistory, readJsonl
 - `test/log_hook.test.py`: Tests for event writing, appending, empty stdin, invalid JSON, UserPromptSubmit, file rotation
+- `menubar/test/avatar-mood.test.js`: compiles `AgentMood.swift` with `menubar/test/avatar_mood/main.swift` via `swiftc` and checks each mood threshold, accessories, and DeepSeek balance mapping
 
 Both test files use lightweight custom test harnesses (no external dependencies).
 

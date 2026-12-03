@@ -9,8 +9,6 @@ investigated and, if possible, fixed — without opening a terminal themselves.
 - `USER_DESCRIPTION`: what the user said is wrong, if they've described it. `null` on the
   first pass — in that case you must find the problem yourself before touching anything.
 - `RECENT_EVENTS`: tail of `claude/data/events.jsonl` (Claude Code hook events).
-- `RECENT_ACCURACY_HISTORY`: tail of `accuracy/history.jsonl` (recent official-vs-tracker
-  discrepancy checks).
 - `GIT_STATUS`: current `git status --porcelain` output (uncommitted changes already present).
 - `MENUBAR_JSON`: current contents of both providers' menu-bar data files — what's actually
   being displayed right now.
@@ -23,8 +21,7 @@ investigated and, if possible, fixed — without opening a terminal themselves.
 2. If `USER_DESCRIPTION` is `null`, look for an actual anomaly yourself:
    - Compare `MENUBAR_JSON` values for internal consistency (stale percentages, a window that
      never resets, a label/number mismatch).
-   - Scan `RECENT_EVENTS` and `RECENT_ACCURACY_HISTORY` for `error` entries or an `off`/`error`
-     accuracy verdict.
+   - Scan `RECENT_EVENTS` for `error` entries.
    - Check `GIT_STATUS` for a half-finished edit that might be the actual bug.
    - **Do not guess.** If nothing concrete turns up, respond `needs_description` — never invent
      a plausible-sounding bug and "fix" something that isn't actually broken.

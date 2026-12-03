@@ -15,6 +15,8 @@ const {
   groupPromptsBySession,
   MENUBAR_LOOKBACK_DAYS,
   readChatGPTDesktopActivity,
+  readLatestRateLimits,
+  readWeeklyResetAnchor,
   SQLITE_MAX_BUFFER,
   THREAD_TITLE_MAX_CHARS,
   threadSelectSql,
@@ -631,6 +633,69 @@ test("caps estimated 5h percent below 100 when calibration is exceeded", () => {
   assert(Math.abs(data.primary.ceiling - (1200 / 0.95)) < 0.000001);
   assert.strictEqual(data.primary.pct, 0.95);
   assert.strictEqual(data.primary.usageDisplay, "95% used (est.)");
+});
+
+test("readLatestRateLimits skips newer rollouts with null rate_limits and recovers prior session limits", () => {
+  const nowSec = Math.floor(Date.parse("2026-12-02T23:30:00.000Z") / 1000);
+  const fiveHourReset = nowSec + 3600;
+  const weeklyReset = nowSec + 5 * 86400;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-rl-"));
+  const olderPath = path.join(tmpDir, "rollout-older.jsonl");
+  const newerEmptyPath = path.join(tmpDir, "rollout-newer.jsonl");
+
+  fs.writeFileSync(olderPath, JSON.stringify({
+    timestamp: new Date((nowSec - 600) * 1000).toISOString(),
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      rate_limits: {
+        primary: { used_percent: 100, window_minutes: 300, resets_at: fiveHourReset },
+        secondary: { used_percent: 23, window_minutes: 10080, resets_at: weeklyReset },
+      },
+    },
+  }) + "\n");
+  fs.writeFileSync(newerEmptyPath, JSON.stringify({
+    timestamp: new Date((nowSec - 60) * 1000).toISOString(),
+    type: "event_msg",
+    payload: { type: "token_count", rate_limits: null },
+  }) + "\n");
+
+  const limits = readLatestRateLimits({ rolloutPaths: [newerEmptyPath, olderPath], nowSec });
+  assert.ok(limits);
+  assert.strictEqual(limits.primary.used_percent, 100);
+  assert.strictEqual(limits.primary.resets_at, fiveHourReset);
+  assert.strictEqual(limits.secondary.used_percent, 23);
+  assert.strictEqual(limits.secondary.resets_at, weeklyReset);
+});
+
+test("keeps weeklyCycle via readWeeklyResetAnchor even when rateLimits is null", () => {
+  const nowSec = Math.floor(Date.parse("2026-12-02T23:30:00.000Z") / 1000);
+  const pastWeeklyReset = nowSec - 3600;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-wk-"));
+  const rolloutPath = path.join(tmpDir, "rollout-weekly.jsonl");
+  fs.writeFileSync(rolloutPath, JSON.stringify({
+    timestamp: new Date((nowSec - 7200) * 1000).toISOString(),
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      rate_limits: {
+        secondary: { used_percent: 40, window_minutes: 10080, resets_at: pastWeeklyReset },
+      },
+    },
+  }) + "\n");
+
+  const rolledAnchor = readWeeklyResetAnchor([{ rolloutPath }], nowSec);
+  assert.strictEqual(rolledAnchor, pastWeeklyReset + 7 * 86400);
+
+  const data = buildMenubarData([], {
+    nowSec,
+    officialUsage: null,
+    rateLimits: null,
+    threads: [{ rolloutPath }],
+  });
+  assert.ok(data.weeklyCycle);
+  assert.strictEqual(data.weeklyCycle.totalDots, 7);
+  assert.strictEqual(data.weeklyCycle.resetEpoch, pastWeeklyReset + 7 * 86400);
 });
 
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);

@@ -17,7 +17,7 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 const {
   REPO_ROOT, PROMPT_PATH, STATUS_PATH, HISTORY_PATH, DIFF_PATH,
-  CLAUDE_MENUBAR_JSON, CODEX_MENUBAR_JSON, EVENTS_PATH, ACCURACY_HISTORY_PATH,
+  CLAUDE_MENUBAR_JSON, CODEX_MENUBAR_JSON, EVENTS_PATH,
   pickAgent,
 } = require("./lib/paths");
 
@@ -54,7 +54,6 @@ function buildPrompt() {
   const ctx = {
     USER_DESCRIPTION: DESCRIPTION,
     RECENT_EVENTS: tail(EVENTS_PATH, 40),
-    RECENT_ACCURACY_HISTORY: tail(ACCURACY_HISTORY_PATH, 5),
     GIT_STATUS: gitStatus(),
     MENUBAR_JSON: {
       claude: readJsonSafe(CLAUDE_MENUBAR_JSON),

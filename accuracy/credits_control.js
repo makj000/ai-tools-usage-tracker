@@ -12,7 +12,7 @@
  */
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { getContext, readBodyText } = require("./scrape");
+const { getContext, readBodyText } = require("./lib/browser");
 const { parseUsageCredits, parseApiLimit } = require("./credits");
 
 const USAGE_URL = "https://claude.ai/settings/usage";

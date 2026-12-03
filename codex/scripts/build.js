@@ -543,72 +543,96 @@ function buildWeeklyCycle(todayDateStr, resetEpoch, nowMs) {
   };
 }
 
-function latestRolloutPath() {
-  let newestPath = null;
-  let newestMtime = -1;
+function recentRolloutPaths(limit = 25, options = {}) {
+  const sessionsDir = options.sessionsDir ?? CODEX_SESSIONS_DIR;
+  const stateDb = options.stateDb ?? STATE_DB;
+  const byPath = new Map();
 
-  if (fs.existsSync(CODEX_SESSIONS_DIR)) {
-    const stack = [CODEX_SESSIONS_DIR];
+  if (sessionsDir && fs.existsSync(sessionsDir)) {
+    const stack = [sessionsDir];
     while (stack.length) {
       const dir = stack.pop();
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
         const fullPath = path.join(dir, entry.name);
         if (entry.isDirectory()) {
           stack.push(fullPath);
           continue;
         }
         if (!/^rollout-.*\.jsonl$/.test(entry.name)) continue;
-        const mtime = fs.statSync(fullPath).mtimeMs;
-        if (mtime > newestMtime) {
-          newestMtime = mtime;
-          newestPath = fullPath;
-        }
+        try {
+          const mtime = fs.statSync(fullPath).mtimeMs;
+          byPath.set(fullPath, mtime);
+        } catch {}
       }
     }
   }
 
-  if (fs.existsSync(STATE_DB)) {
+  if (stateDb && fs.existsSync(stateDb)) {
     try {
       const rows = execSql(
-        STATE_DB,
-        "select coalesce(rollout_path, '') as rollout_path from threads order by updated_at_ms desc, updated_at desc limit 1"
+        stateDb,
+        `select coalesce(rollout_path, '') as rollout_path from threads order by updated_at_ms desc, updated_at desc limit ${limit}`
       );
-      const rollout = rows[0] && rows[0].rollout_path;
-      if (rollout && fs.existsSync(rollout)) {
-        const rolloutMtime = fs.statSync(rollout).mtimeMs;
-        if (rolloutMtime >= newestMtime) return rollout;
+      for (const row of rows) {
+        const rollout = row && row.rollout_path;
+        if (!rollout || byPath.has(rollout) || !fs.existsSync(rollout)) continue;
+        try {
+          byPath.set(rollout, fs.statSync(rollout).mtimeMs);
+        } catch {}
       }
     } catch {}
   }
-  return newestPath;
+
+  return Array.from(byPath.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([filePath]) => filePath);
 }
 
-function readLatestRateLimits() {
-  const rolloutPath = latestRolloutPath();
-  if (!rolloutPath) return null;
+function readLatestRateLimits(options = {}) {
+  const rolloutPaths = options.rolloutPaths ?? recentRolloutPaths(25, options);
+  if (!rolloutPaths.length) return null;
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  const lines = fs.readFileSync(rolloutPath, "utf8").split("\n").filter(Boolean);
-  // Track the most recent 5h and weekly limits independently. Codex sometimes
-  // returns the weekly 10080-minute limit under `primary`, so position alone is
-  // not reliable.
+  const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
+  // Walk newest-to-oldest rollout files so a brand-new, empty, or immediately
+  // rate-limited rollout (which has token_count events with rate_limits: null)
+  // never wipes out valid 5h/weekly limits from the previous session.
   let bestFiveHour = null;
   let bestWeekly = null;
-  for (const line of lines) {
+  for (const rolloutPath of rolloutPaths) {
+    let lines;
     try {
-      const entry = JSON.parse(line);
-      if (entry.type !== "event_msg" || entry.payload?.type !== "token_count") continue;
-      const rl = entry.payload?.rate_limits;
-      if (!rl) continue;
-      for (const [slot, limit] of [["primary", rl.primary], ["secondary", rl.secondary]]) {
-        if (!limit || !Number.isInteger(limit.resets_at) || limit.resets_at <= nowSec) continue;
-        if (limit.window_minutes === 300 || (limit.window_minutes == null && slot === "primary")) {
-          bestFiveHour = limit;
-        } else if (limit.window_minutes === 10080 || (limit.window_minutes == null && slot === "secondary")) {
-          bestWeekly = limit;
+      lines = fs.readFileSync(rolloutPath, "utf8").split("\n").filter(Boolean);
+    } catch {
+      continue;
+    }
+    let fileFiveHour = null;
+    let fileWeekly = null;
+    for (const line of lines) {
+      try {
+        const entry = JSON.parse(line);
+        if (entry.type !== "event_msg" || entry.payload?.type !== "token_count") continue;
+        const rl = entry.payload?.rate_limits;
+        if (!rl) continue;
+        for (const [slot, limit] of [["primary", rl.primary], ["secondary", rl.secondary]]) {
+          if (!limit || !Number.isInteger(limit.resets_at) || limit.resets_at <= nowSec) continue;
+          if (limit.window_minutes === 300 || (limit.window_minutes == null && slot === "primary")) {
+            fileFiveHour = limit;
+          } else if (limit.window_minutes === 10080 || (limit.window_minutes == null && slot === "secondary")) {
+            fileWeekly = limit;
+          }
         }
-      }
-    } catch {}
+      } catch {}
+    }
+    if (!bestFiveHour && fileFiveHour) bestFiveHour = fileFiveHour;
+    if (!bestWeekly && fileWeekly) bestWeekly = fileWeekly;
+    if (bestFiveHour && bestWeekly) break;
   }
   if (!bestFiveHour && !bestWeekly) return null;
   return { primary: bestFiveHour, secondary: bestWeekly };
@@ -767,6 +791,36 @@ function readFiveHourResetAnchor(threads, nowSec) {
         }
       } catch {}
     }
+  }
+  return anchor;
+}
+
+function readWeeklyResetAnchor(threads, nowSec) {
+  if (!Array.isArray(threads) || threads.length === 0) return null;
+  const paths = Array.from(new Set(threads.map((thread) => thread.rolloutPath).filter(Boolean)));
+  const weekSec = WEEKLY_CYCLE_DAYS * 24 * 3600;
+  let anchor = null;
+  for (const rolloutPath of paths) {
+    if (!fs.existsSync(rolloutPath)) continue;
+    for (const line of fs.readFileSync(rolloutPath, "utf8").split("\n")) {
+      if (!line) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (entry.type !== "event_msg" || entry.payload?.type !== "token_count") continue;
+        const rl = entry.payload?.rate_limits;
+        if (!rl) continue;
+        for (const limit of [rl.primary, rl.secondary]) {
+          if (!limit || limit.window_minutes !== 10080 || !Number.isInteger(limit.resets_at)) continue;
+          if (limit.resets_at > nowSec + weekSec + RATE_LIMIT_CLOCK_SKEW_SEC) continue;
+          if (anchor == null || limit.resets_at > anchor) anchor = limit.resets_at;
+        }
+      } catch {}
+    }
+  }
+  if (anchor == null) return null;
+  if (anchor <= nowSec) {
+    const weeksElapsed = Math.floor((nowSec - anchor) / weekSec) + 1;
+    anchor += weeksElapsed * weekSec;
   }
   return anchor;
 }
@@ -935,11 +989,14 @@ function buildMenubarData(daily, options = {}) {
     resetDetected: officialFiveHourResetDetected || officialWeeklyResetDetected,
   } : null;
 
+  const fallbackWeeklyReset = Number.isInteger(options.weeklyResetAnchor)
+    ? options.weeklyResetAnchor
+    : readWeeklyResetAnchor(options.threads, nowSec);
   const weeklyResetEpoch = Number.isInteger(officialUsage?.weekly?.resetEpoch)
     ? officialUsage.weekly.resetEpoch
     : Number.isInteger(rateLimits?.secondary?.resets_at) && rateLimits.secondary.resets_at > nowSec
       ? rateLimits.secondary.resets_at
-      : null;
+      : fallbackWeeklyReset;
   const weeklySpark = buildWeeklySpark(options.threads, weeklyResetEpoch, nowSec);
 
   return {
@@ -964,28 +1021,32 @@ function buildMenubarData(daily, options = {}) {
         : hasSecondaryRateLimit
           ? formatResetDetail(rateLimits?.secondary?.resets_at)
           : `${weeklyPromptCount} prompts`,
-      endEpoch: Number.isInteger(officialUsage?.weekly?.resetEpoch)
-        ? officialUsage.weekly.resetEpoch
-        : Number.isInteger(rateLimits?.secondary?.resets_at) && rateLimits.secondary.resets_at > nowSec ? rateLimits.secondary.resets_at : null,
+      endEpoch: weeklyResetEpoch,
       isRemaining: false,
     },
-    weeklyCycle: buildWeeklyCycle(todayDate, Number.isInteger(officialUsage?.weekly?.resetEpoch) ? officialUsage.weekly.resetEpoch : rateLimits?.secondary?.resets_at, nowSec * 1000),
+    weeklyCycle: buildWeeklyCycle(todayDate, weeklyResetEpoch, nowSec * 1000),
     weeklySpark,
     modelAlert: buildModelAlert(options.threads || [], { nowSec, modelAlertRecentSec: options.modelAlertRecentSec }),
   };
 }
 
+function writeAtomic(target, content) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const temp = `${target}.tmp.${process.pid}`;
+  fs.writeFileSync(temp, content);
+  fs.renameSync(temp, target);
+}
+
 function writeMenubarJson(data) {
   try {
-    fs.writeFileSync(MENUBAR_JSON_PATH, JSON.stringify(data, null, 2));
+    writeAtomic(MENUBAR_JSON_PATH, JSON.stringify(data, null, 2));
   } catch (error) {
     console.warn("[codex build] could not write menubar json:", error.message);
   }
 }
 
 function writeDataFile(data) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(OUTPUT, `window.TRACKER_DATA = ${JSON.stringify(data)};\n`);
+  writeAtomic(OUTPUT, `window.TRACKER_DATA = ${JSON.stringify(data)};\n`);
 }
 
 function loadTrackerData() {
@@ -1062,6 +1123,8 @@ module.exports = {
   loadTrackerData,
   MENUBAR_LOOKBACK_DAYS,
   readChatGPTDesktopActivity,
+  readLatestRateLimits,
+  readWeeklyResetAnchor,
   SQLITE_MAX_BUFFER,
   THREAD_TITLE_MAX_CHARS,
   threadSelectSql,

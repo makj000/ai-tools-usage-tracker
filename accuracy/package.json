@@ -1,14 +1,11 @@
 {
-  "name": "ai-tools-usage-tracker-accuracy",
+  "name": "ai-tools-usage-tracker-credits",
   "version": "1.0.0",
   "private": true,
-  "description": "Periodic accuracy inspector: scrapes official usage pages, compares to tracker numbers, auto-fixes drift.",
+  "description": "Hourly credit balances, usage-limit resets, and spend-control helpers for the menu bar.",
   "scripts": {
-    "login": "node scrape.js --login",
-    "scrape": "node scrape.js",
-    "expected": "node expected.js",
-    "inspect": "node inspect.js --once",
-    "inspect:dry": "node inspect.js --once --dry-run"
+    "credits": "node credits.js",
+    "test": "node test/credits.test.js"
   },
   "devDependencies": {
     "playwright": "^1.60.0"

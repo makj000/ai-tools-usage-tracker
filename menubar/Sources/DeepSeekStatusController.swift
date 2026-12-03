@@ -80,7 +80,7 @@ final class DeepSeekBalanceController {
         menu.addItem(balanceItem)
 
         let openItem = NSMenuItem(
-            title: "Open DeepSeek Usage Page",
+            title: "Official usage page",
             action: #selector(AppDelegate.openDeepSeekUsageFromMenuItem(_:)),
             keyEquivalent: ""
         )
@@ -110,18 +110,36 @@ final class DeepSeekBalanceController {
         balanceMenuItem?.toolTip = menuToolTip(data: data)
     }
 
+    func avatarMoodInput(now: Double) -> AgentMoodInput {
+        let usd = currentData?.balances?
+            .first { $0.currency == "USD" }?
+            .totalBalance
+            .flatMap(Double.init)
+        let buckets = (currentData?.usage?.hourly ?? []).map { (epoch: $0.epoch, amount: $0.tokens) }
+        return AgentMoodInput(
+            windowUsedPct: usd.map(AgentMoodClassifier.deepSeekWindowEquivalent),
+            weeklyUsedPct: nil,
+            windowStartEpoch: nil,
+            lastActiveHourEpoch: AgentMoodClassifier.lastActiveHourEpoch(buckets),
+            dataUpdatedEpoch: AgentMoodClassifier.parseISO(currentData?.updatedAt),
+            now: now
+        )
+    }
+
     func hoverMenuRows() -> [HoverRow] {
         let header: HoverRow = .header("DeepSeek", tint)
 
         guard let data = currentData else {
             return [
                 header,
+                .button(title: "Official usage page", tint: tint) { [weak self] in self?.openUsagePage() },
                 .text("Credit balance: no data yet", nil),
-                .button(title: "Open DeepSeek Usage Page", tint: tint) { [weak self] in self?.openUsagePage() },
             ]
         }
 
-        var sideRows: [HoverRow] = []
+        var sideRows: [HoverRow] = [
+            .button(title: "Official usage page", tint: tint) { [weak self] in self?.openUsagePage() },
+        ]
 
         let balances = displayBalances(in: data.balances)
         if balances.isEmpty {
@@ -167,7 +185,6 @@ final class DeepSeekBalanceController {
         let offPeak = DeepSeekPricing.headline(nowEpoch: Date().timeIntervalSince1970)
         sideRows.append(.text(offPeak.text, offPeak.color))
 
-        sideRows.append(.button(title: "Open DeepSeek Usage Page", tint: tint) { [weak self] in self?.openUsagePage() })
         if let age = lastUpdatedAge(data: data) {
             sideRows.append(.text(age, nil))
         }

@@ -14,11 +14,12 @@
 const fs = require("fs");
 const path = require("path");
 const { SNAPSHOTS_DIR, CREDITS_PATH } = require("./lib/paths");
-const { getContext, readBodyText, looksLikeLoginWall } = require("./scrape");
+const { getContext, readBodyText, looksLikeLoginWall } = require("./lib/browser");
 
 const USAGE_URL = "https://claude.ai/settings/usage";
 const API_URL = "https://platform.claude.com/settings/billing";
 const API_LIMIT_URL = "https://platform.claude.com/settings/spend-limits";
+const CODEX_URL = "https://chatgpt.com/settings/usage?tab=overview";
 
 const MONEY = "\\$\\s*([\\d,]+(?:\\.\\d{1,2})?)";
 
@@ -57,6 +58,54 @@ function parseApiCredits(text) {
     new RegExp(`${MONEY}\\s*(?:remaining\\s+)?(?:credit\\s+)?balance`, "i"),
   ], text);
   return { balance };
+}
+
+// "Usage limit resets": spendable resets shown on the official pages. Both pages
+// print expiries as e.g. "Dec 15, 8:59 PM PST" with no year, so the year is
+// inferred as the next occurrence of that date.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const TZ_OFFSET_HOURS = { PST: -8, PDT: -7 };
+const EXPIRY_RE = /expires?\s+([A-Z][a-z]{2})\s+(\d{1,2}),\s*(\d{1,2}):(\d{2})\s*([AP]M)\s*([A-Z]{3})/gi;
+
+function parseExpiries(section, now = new Date()) {
+  const out = new Set();
+  for (const m of section.matchAll(EXPIRY_RE)) {
+    const month = MONTHS.indexOf(m[1][0].toUpperCase() + m[1].slice(1).toLowerCase());
+    const offset = TZ_OFFSET_HOURS[m[6].toUpperCase()];
+    if (month < 0 || offset === undefined) continue;
+    const hour = (Number(m[3]) % 12) + (m[5].toUpperCase() === "PM" ? 12 : 0);
+    let year = now.getUTCFullYear();
+    let epoch = Date.UTC(year, month, Number(m[2]), hour - offset, Number(m[4])) / 1000;
+    if (epoch < now.getTime() / 1000 - 31 * 86400) {
+      year += 1;
+      epoch = Date.UTC(year, month, Number(m[2]), hour - offset, Number(m[4])) / 1000;
+    }
+    out.add(epoch);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+function resetsSection(text, startRe, endRe) {
+  const start = startRe.exec(text || "");
+  if (!start) return null;
+  const rest = text.slice(start.index + start[0].length);
+  const end = rest.search(endRe);
+  return end >= 0 ? rest.slice(0, end) : rest.slice(0, 600);
+}
+
+function parseClaudeResets(text, now = new Date()) {
+  const section = resetsSection(text, /Limit resets/i, /Claude Duet credit|Cloud session credits|Usage credits/i);
+  if (section === null) return { available: null, expiries: [] };
+  const count = /(\d+)\s+available/i.exec(section);
+  const available = count ? Number(count[1]) : /no resets/i.test(section) ? 0 : null;
+  return { available, expiries: parseExpiries(section, now) };
+}
+
+function parseCodexResets(text, now = new Date()) {
+  const section = resetsSection(text, /Usage limit resets/i, /\nCredits\b|Credit usage history/i);
+  if (section === null) return { available: null, expiries: [] };
+  const count = /Available\s+(\d+)/i.exec(section);
+  return { available: count ? Number(count[1]) : null, expiries: parseExpiries(section, now) };
 }
 
 // The "use usage credits past a plan limit" switch has no text of its own, so
@@ -129,6 +178,7 @@ async function main() {
   const usage = await capture(context, "usage", USAGE_URL, parseUsageCredits, readUsageSwitch);
   const api = await capture(context, "api", API_URL, parseApiCredits);
   const apiLimit = await capture(context, "api-limit", API_LIMIT_URL, parseApiLimit, undefined, "monthlyLimit");
+  const codex = await capture(context, "codex", CODEX_URL, parseCodexResets, undefined, "available");
   await cleanup();
 
   let previous = {};
@@ -139,15 +189,25 @@ async function main() {
     usage: mergeSection(previous.usage, usage, now),
     api: mergeSection(previous.api, api, now),
   };
+  // Claude's resets come from the usage page already captured above, so they
+  // cost no extra page load.
+  const claudeResets = parseClaudeResets(usage.text);
+  out.resets = {
+    claude: mergeSection(previous.resets && previous.resets.claude, {
+      values: claudeResets,
+      status: claudeResets.available !== null ? "ok" : usage.status === "ok" ? "unparsed" : usage.status,
+    }, now),
+    codex: mergeSection(previous.resets && previous.resets.codex, codex, now),
+  };
   if (apiLimit.status === "ok") {
     out.api.monthlyLimit = apiLimit.values.monthlyLimit;
     out.api.spent = apiLimit.values.spent;
   }
   fs.writeFileSync(CREDITS_PATH, JSON.stringify(out, null, 2));
-  console.log(`[credits] usage=${out.usage.status} api=${out.api.status}`);
+  console.log(`[credits] usage=${out.usage.status} api=${out.api.status} resets.claude=${out.resets.claude.status} resets.codex=${out.resets.codex.status}`);
 }
 
-module.exports = { parseUsageCredits, parseApiCredits, parseApiLimit, mergeSection };
+module.exports = { parseUsageCredits, parseApiCredits, parseApiLimit, parseClaudeResets, parseCodexResets, mergeSection };
 
 if (require.main === module) {
   main().catch((e) => { console.error(e); process.exit(1); });

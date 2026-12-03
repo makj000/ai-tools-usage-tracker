@@ -2,7 +2,7 @@
 'use strict';
 
 const assert = require('assert');
-const { parseUsageCredits, parseApiCredits, parseApiLimit, mergeSection } = require('../credits.js');
+const { parseUsageCredits, parseApiCredits, parseApiLimit, parseClaudeResets, parseCodexResets, mergeSection } = require('../credits.js');
 
 let passed = 0;
 let failed = 0;
@@ -89,6 +89,64 @@ test('failed scrape keeps the last switch state', () => {
 test('parses the Console billing page with description between label and amount', () => {
   const text = 'Billing\nCredit balance\nCredits are used by the API, Claude Code, and playground.\n$3.16\nBuy credits';
   assert.strictEqual(parseApiCredits(text).balance, 3.16);
+});
+
+console.log('\nusage limit resets');
+
+const NOW = new Date('2026-12-01T23:20:00Z');
+const PST_EPOCH = (m, d, h, min) => Date.UTC(2026, m, d, h + 8, min) / 1000;
+
+const CLAUDE_RESETS_TEXT = [
+  'This week', 'Resets Friday 11:00 PM', '61% used',
+  'Limit resets', '3 available', 'Full reset · 3', '', 'All expire Dec 15, 8:59 PM PST', 'Reset for free',
+  'Claude Duet credit', 'This week', '$500 in promotional credit each week until December 31, 2026 at 11:59 PM PST. Unused credit expires each week.',
+  'Usage credits', '$10.57',
+].join('\n');
+
+const CODEX_RESETS_TEXT = [
+  'Weekly limit', 'Resets in 1d 3h', '34% left',
+  'Usage limit resets', 'Use a reset to restore your 5-hour limit, weekly limit, or both', 'Available', '2', 'History',
+  'Full reset (Weekly + 5 hr)', 'Expires Dec 12, 1:23 PM PST', 'Use reset',
+  'Full reset (Weekly + 5 hr)', 'Expires Dec 25, 9:53 PM PST', 'Use reset',
+  'Credits', '0 credits remaining', 'Expires Jan 3, 1:00 PM PST',
+].join('\n');
+
+test('parses the Claude limit resets count and expiry from the usage page', () => {
+  assert.deepStrictEqual(parseClaudeResets(CLAUDE_RESETS_TEXT, NOW), {
+    available: 3, expiries: [PST_EPOCH(11, 15, 20, 59)],
+  });
+});
+
+test('Claude page with no resets reports zero available', () => {
+  const text = 'Limit resets\n\nNo resets right now\n\nWhen you get one, it shows up here with its expiry date.\nCloud session credits';
+  assert.deepStrictEqual(parseClaudeResets(text, NOW), { available: 0, expiries: [] });
+});
+
+test('Claude page without a limit resets section reports unknown, not zero', () => {
+  assert.strictEqual(parseClaudeResets('This week\n61% used', NOW).available, null);
+});
+
+test('parses the Codex resets count and every expiry, ignoring text after the Credits section', () => {
+  assert.deepStrictEqual(parseCodexResets(CODEX_RESETS_TEXT, NOW), {
+    available: 2, expiries: [PST_EPOCH(11, 12, 13, 23), PST_EPOCH(11, 25, 21, 53)],
+  });
+});
+
+test('Codex page without a resets section reports unknown, not zero', () => {
+  assert.strictEqual(parseCodexResets('5-hour limit\n51% left', NOW).available, null);
+});
+
+test('infers next year for an expiry date that already passed', () => {
+  const text = 'Usage limit resets\nAvailable\n1\nExpires Jan 3, 1:00 PM PST\nCredits';
+  assert.deepStrictEqual(parseCodexResets(text, NOW).expiries, [Date.UTC(2027, 0, 3, 21, 0) / 1000]);
+});
+
+test('failed resets scrape keeps the last good count and its asOf', () => {
+  const previous = { available: 2, expiries: [1], asOf: '2026-12-01T10:00:00.000Z', status: 'ok' };
+  assert.deepStrictEqual(
+    mergeSection(previous, { status: 'login' }, '2026-12-01T12:00:00.000Z'),
+    { available: 2, expiries: [1], asOf: '2026-12-01T10:00:00.000Z', status: 'login' }
+  );
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -117,45 +117,6 @@ struct MenubarData: Codable {
     var resolvedTertiary: MetricData? { tertiary ?? fableWeekly }
 }
 
-struct AccuracyStatus: Codable {
-    let checkedAt: String?
-    let status: String?            // ok | off | fixing | needs-login | error | unknown
-    let maxDeltaPp: Double?
-    let action: String?
-    let testsPassed: Bool?
-    let notes: String?
-    let nextCheckInHours: Double?
-
-    // Compact one-line label for the menu, e.g. "Accuracy: ✓ in sync (Δ2pp, 3h ago)".
-    func menuTitle() -> String {
-        let icon: String
-        let word: String
-        switch status {
-        case "ok":          icon = "✓"; word = "in sync"
-        case "off":         icon = "⚠"; word = "off"
-        case "fixing":      icon = "⚠"; word = "off — auto-fixing"
-        case "needs-login": icon = "🔑"; word = "needs sign-in"
-        case "error":       icon = "⚠"; word = "check failed"
-        default:            icon = "…"; word = "unknown"
-        }
-        var bits: [String] = []
-        if let d = maxDeltaPp { bits.append(String(format: "Δ%.0fpp", d)) }
-        if let age = ageString() { bits.append(age) }
-        let suffix = bits.isEmpty ? "" : " (\(bits.joined(separator: ", ")))"
-        return "Accuracy: \(icon) \(word)\(suffix)"
-    }
-
-    private func ageString() -> String? {
-        guard let checkedAt,
-              let date = ISO8601DateFormatter().date(from: checkedAt) else { return nil }
-        let secs = Date().timeIntervalSince(date)
-        if secs < 90 { return "just now" }
-        if secs < 3600 { return "\(Int(secs / 60))m ago" }
-        if secs < 86400 { return "\(Int(secs / 3600))h ago" }
-        return "\(Int(secs / 86400))d ago"
-    }
-}
-
 struct DebugStatus: Codable {
     let checkedAt: String?
     let agent: String?             // claude | codex
@@ -224,6 +185,12 @@ struct StatuslineRateLimitCache: Codable {
 
 struct ProviderTheme {
     let tint: NSColor
+    let borderColors: [NSColor]?
+
+    init(tint: NSColor, borderColors: [NSColor]? = nil) {
+        self.tint = tint
+        self.borderColors = borderColors
+    }
 }
 
 private let weeklyCycleSeconds: Double = 7 * 24 * 60 * 60
@@ -294,6 +261,7 @@ final class CombinedBarView: NSView {
     }
 
     private static let deepSeekBorderColor = NSColor(calibratedRed: 0.30, green: 0.42, blue: 0.996, alpha: 1)
+    private static let cardBorderWidth: CGFloat = 2.5
 
     private func drawProvider(x: CGFloat, width: CGFloat, provider: ProviderBars) {
         let bgRect = NSRect(x: x, y: 1, width: width, height: bounds.height - 2)
@@ -306,13 +274,13 @@ final class CombinedBarView: NSView {
             cardPath.fill()
         }
 
-        let inset: CGFloat = 2.5
-        let barH: CGFloat = 3
-        let barGap: CGFloat = 1.5
-        let cycleGap: CGFloat = 1.5
-        let dotSize: CGFloat = 2.4
-        let timeRowH: CGFloat = 2.8
-        let timeRowGap: CGFloat = 1.0
+        let inset: CGFloat = 3.2
+        let barH: CGFloat = 2.6
+        let barGap: CGFloat = 1.2
+        let cycleGap: CGFloat = 1.2
+        let dotSize: CGFloat = 2.2
+        let timeRowH: CGFloat = 2.4
+        let timeRowGap: CGFloat = 0.8
         let hasCycle = provider.cycleTotalDots > 0
         let hasTimeRow = provider.hasTopBar && provider.windowTimePct != nil
         let reservesTimeRow = hasTimeRow || !provider.hasTopBar
@@ -370,14 +338,44 @@ final class CombinedBarView: NSView {
             )
         }
 
-        let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: 0.75, dy: 0.75), xRadius: 3.5, yRadius: 3.5)
-        border.lineWidth = 1.5
+        let borderInset = Self.cardBorderWidth / 2
         if provider.modelAlertActive && alertFlashOn {
+            let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: borderInset, dy: borderInset), xRadius: 3.5, yRadius: 3.5)
+            border.lineWidth = Self.cardBorderWidth
             NSColor.white.setStroke()
+            border.stroke()
+        } else if let colors = provider.theme.borderColors, colors.count == 4 {
+            drawFourColorBorder(in: bgRect, colors: colors)
         } else {
+            let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: borderInset, dy: borderInset), xRadius: 3.5, yRadius: 3.5)
+            border.lineWidth = Self.cardBorderWidth
             provider.theme.tint.withAlphaComponent(1.0).setStroke()
+            border.stroke()
         }
-        border.stroke()
+    }
+
+    // Strokes the rounded card border in 4 corner quadrants (top-left,
+    // top-right, bottom-right, bottom-left) so every edge transitions between
+    // two colors right at its midpoint.
+    private func drawFourColorBorder(in rect: NSRect, colors: [NSColor]) {
+        let borderInset = Self.cardBorderWidth / 2
+        let border = NSBezierPath(roundedRect: rect.insetBy(dx: borderInset, dy: borderInset), xRadius: 3.5, yRadius: 3.5)
+        border.lineWidth = Self.cardBorderWidth
+        let halfW = rect.width / 2
+        let halfH = rect.height / 2
+        let quadrants: [(NSRect, NSColor)] = [
+            (NSRect(x: rect.minX, y: rect.midY, width: halfW, height: halfH), colors[0]), // top-left
+            (NSRect(x: rect.midX, y: rect.midY, width: halfW, height: halfH), colors[1]), // top-right
+            (NSRect(x: rect.midX, y: rect.minY, width: halfW, height: halfH), colors[2]), // bottom-right
+            (NSRect(x: rect.minX, y: rect.minY, width: halfW, height: halfH), colors[3]), // bottom-left
+        ]
+        for (quadRect, color) in quadrants {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: quadRect).addClip()
+            color.withAlphaComponent(1.0).setStroke()
+            border.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
     private func barFillColor(for level: AlertLevel) -> NSColor {
@@ -462,17 +460,18 @@ final class CombinedBarView: NSView {
         let bgRect = NSRect(x: x, y: 1, width: width, height: bounds.height - 2)
         NSColor.white.setFill()
         NSBezierPath(roundedRect: bgRect, xRadius: 4, yRadius: 4).fill()
-        let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: 0.75, dy: 0.75), xRadius: 3.5, yRadius: 3.5)
-        border.lineWidth = 1.5
+        let borderInset = Self.cardBorderWidth / 2
+        let border = NSBezierPath(roundedRect: bgRect.insetBy(dx: borderInset, dy: borderInset), xRadius: 3.5, yRadius: 3.5)
+        border.lineWidth = Self.cardBorderWidth
         Self.deepSeekBorderColor.setStroke()
         border.stroke()
 
-        let diameter = min(max(width - 5, 0), bounds.height - 6)
+        let diameter = min(max(width - 6.5, 0), bounds.height - 8)
         guard diameter >= 7 else { return }
         let cx = x + width / 2
         let cy = bounds.height / 2
         let rOuter = diameter / 2
-        let ringWidth = max(2.2, min(3.0, diameter * 0.2))
+        let ringWidth = max(2.0, min(2.8, diameter * 0.2))
         let rCenter = rOuter - ringWidth / 2
 
         var laCalendar = Calendar(identifier: .gregorian)
@@ -580,7 +579,6 @@ final class ProviderStatusController {
     let usagePageURL: URL?
     let apiCreditURL: URL?
     let apiBillingURL: URL?
-    let accuracyURL: URL?
     let creditsURL: URL?
 
     private let openTitle: String
@@ -592,8 +590,6 @@ final class ProviderStatusController {
     private var secondaryMenuItem: NSMenuItem!
     private var tertiaryMenuItem: NSMenuItem!
     private var openUsageMenuItem: NSMenuItem!
-    private var accuracyMenuItem: NSMenuItem?
-    private var accuracyCheckMenuItem: NSMenuItem?
     private var extraCreditMenuItem: NSMenuItem?
     private var usageCreditsMenuItem: NSMenuItem?
     private var modelAlertMenuItem: NSMenuItem?
@@ -612,7 +608,7 @@ final class ProviderStatusController {
     private var lastUsageCreditsURL: URL?
     private var currentData: MenubarData?
 
-    init(dataURL: URL, weeklyResetCacheURL: URL? = nil, openTitle: String, sectionTitle: String, fallbackBuildCommand: String, theme: ProviderTheme, usagePageURL: URL? = nil, usagePageNote: String? = nil, apiCreditURL: URL? = nil, apiBillingURL: URL? = nil, accuracyURL: URL? = nil, creditsURL: URL? = nil, resetsKey: String? = nil, resetsURL: URL? = nil, primaryDisplayLabel: String? = "5 hour", secondaryDisplayLabel: String = "weekly") {
+    init(dataURL: URL, weeklyResetCacheURL: URL? = nil, openTitle: String, sectionTitle: String, fallbackBuildCommand: String, theme: ProviderTheme, usagePageURL: URL? = nil, usagePageNote: String? = nil, apiCreditURL: URL? = nil, apiBillingURL: URL? = nil, creditsURL: URL? = nil, resetsKey: String? = nil, resetsURL: URL? = nil, primaryDisplayLabel: String? = "5 hour", secondaryDisplayLabel: String = "weekly") {
         self.dataURL = dataURL
         self.weeklyResetCacheURL = weeklyResetCacheURL
         self.openTitle = openTitle
@@ -625,7 +621,6 @@ final class ProviderStatusController {
         self.usagePageNote = usagePageNote
         self.apiCreditURL = apiCreditURL
         self.apiBillingURL = apiBillingURL
-        self.accuracyURL = accuracyURL
         self.creditsURL = creditsURL
         self.resetsKey = resetsKey
         self.resetsURL = resetsURL
@@ -664,7 +659,7 @@ final class ProviderStatusController {
         openMenuItem.representedObject = self
         menu.addItem(openMenuItem)
 
-        openUsageMenuItem = NSMenuItem(title: "Open Official Usage Page", action: #selector(AppDelegate.openUsagePageFromMenuItem(_:)), keyEquivalent: "")
+        openUsageMenuItem = NSMenuItem(title: "Official usage page", action: #selector(AppDelegate.openUsagePageFromMenuItem(_:)), keyEquivalent: "")
         openUsageMenuItem.target = target
         openUsageMenuItem.representedObject = self
         openUsageMenuItem.isEnabled = usagePageURL != nil
@@ -675,19 +670,6 @@ final class ProviderStatusController {
             item.isEnabled = false
             usagePageNoteMenuItem = item
             menu.addItem(item)
-        }
-
-        if accuracyURL != nil {
-            let statusItem = NSMenuItem(title: "Accuracy: …", action: nil, keyEquivalent: "")
-            statusItem.isEnabled = false
-            accuracyMenuItem = statusItem
-            menu.addItem(statusItem)
-
-            let checkNow = NSMenuItem(title: "Run accuracy check now", action: #selector(AppDelegate.runAccuracyCheckFromMenuItem(_:)), keyEquivalent: "")
-            checkNow.target = target
-            checkNow.representedObject = self
-            accuracyCheckMenuItem = checkNow
-            menu.addItem(checkNow)
         }
 
         if resetsKey != nil {
@@ -824,20 +806,6 @@ final class ProviderStatusController {
         NSWorkspace.shared.open(lastUsageCreditsURL)
     }
 
-    func refreshAccuracy() {
-        guard let item = accuracyMenuItem else { return }
-        guard let accuracyURL,
-              let data = try? Data(contentsOf: accuracyURL),
-              let status = try? JSONDecoder().decode(AccuracyStatus.self, from: data) else {
-            item.title = "Accuracy: not checked yet"
-            return
-        }
-        item.title = status.menuTitle()
-        if let notes = status.notes, !notes.isEmpty {
-            item.toolTip = notes
-        }
-    }
-
     private static func creditsBalanceTitle(_ name: String, _ section: CreditsStatus.Section?) -> String {
         guard let section, let balance = section.balance else {
             let reason = section?.status == "login" ? "sign-in needed" : "not read yet"
@@ -872,9 +840,9 @@ final class ProviderStatusController {
             if let auto = usage?.autoReload { cap += ", auto-reload \(auto)" }
             cap += " - click to change"
         }
-        var apiCap = "    API monthly cap: click to change"
+        var apiCap = "Monthly cap: click to change"
         if let limit = status?.api?.monthlyLimit {
-            apiCap = "    API monthly cap $\(String(format: "%.0f", limit))"
+            apiCap = "Monthly cap $\(String(format: "%.0f", limit))"
             if let spent = status?.api?.spent { apiCap += ", $\(String(format: "%.2f", spent)) spent" }
             apiCap += " - click to change"
         }
@@ -888,9 +856,9 @@ final class ProviderStatusController {
             Self.creditsBalanceTitle("Usage credits", usage),
             switchTitle,
             cap,
-            "    Top up usage credits",
+            "Top up",
             Self.creditsBalanceTitle("API credits", status?.api),
-            "    Top up API credits",
+            "Top up",
             apiCap,
         ]
         for (item, title) in zip(creditMenuItems, titles) { item.title = title }
@@ -928,11 +896,16 @@ final class ProviderStatusController {
     }
 
     func refresh() {
-        refreshAccuracy()
         refreshCredits()
         refreshResets()
         guard let jsonData = try? Data(contentsOf: dataURL),
               let data = try? JSONDecoder().decode(MenubarData.self, from: jsonData) else {
+            // Keep the last known good snapshot on a transient read/decode glitch
+            // so a provider card never flashes empty or drops rows mid-write.
+            if FileManager.default.fileExists(atPath: dataURL.path), let existing = currentData {
+                updateDisplay(data: existing)
+                return
+            }
             currentData = nil
             if primaryDisplayLabel != nil {
                 primaryMenuItem.title = "No data (run \(fallbackBuildCommand))"
@@ -998,6 +971,19 @@ final class ProviderStatusController {
             return max(0, min(1, 1 - pct))
         }
         return pct
+    }
+
+    func avatarMoodInput(now: Double) -> AgentMoodInput {
+        let primary = currentData?.resolvedPrimary
+        let buckets = (currentData?.weeklySpark?.hourly ?? []).map { (epoch: $0.epoch, amount: $0.cost) }
+        return AgentMoodInput(
+            windowUsedPct: displayBarPct(for: primary),
+            weeklyUsedPct: displayBarPct(for: currentData?.resolvedSecondary),
+            windowStartEpoch: primary?.startEpoch,
+            lastActiveHourEpoch: AgentMoodClassifier.lastActiveHourEpoch(buckets),
+            dataUpdatedEpoch: AgentMoodClassifier.parseISO(currentData?.updatedAt),
+            now: now
+        )
     }
 
     /// Used-fraction (0...1) of this provider's current 5h window, the same
@@ -1147,10 +1133,6 @@ final class ProviderStatusController {
         appendMenuItem(openUsageMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsagePage() }
         mergeIntoLine(&sideRows, from: linksStart)
         appendMenuItem(usagePageNoteMenuItem, to: &sideRows, tint: nil)
-        let accuracyStart = sideRows.count
-        appendMenuItem(accuracyMenuItem, to: &sideRows, tint: theme.tint)
-        appendMenuItem(accuracyCheckMenuItem, to: &sideRows, tint: theme.tint) { [weak target, weak self] in target?.runAccuracyCheck(for: self) }
-        mergeIntoLine(&sideRows, from: accuracyStart)
         appendMenuItem(resetsMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsagePage() }
         appendMenuItem(extraCreditMenuItem, to: &sideRows, tint: theme.tint)
         appendMenuItem(usageCreditsMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openUsageCredits() }
@@ -1158,10 +1140,23 @@ final class ProviderStatusController {
         appendMenuItem(modelAlertMenuItem, to: &sideRows, tint: NSColor.systemRed)
         appendMenuItem(apiCreditMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openApiCredit() }
         appendMenuItem(apiBillingMenuItem, to: &sideRows, tint: theme.tint) { [weak self] in self?.openApiBilling() }
+        var usageCreditHeaderRows: [HoverRow] = []
+        var usageCreditDetailRows: [HoverRow] = []
+        var apiCreditRows: [HoverRow] = []
         for item in creditMenuItems {
             let tag = item.tag
-            appendMenuItem(item, to: &sideRows, tint: theme.tint) { [weak self] in self?.creditRowTapped(tag: tag) }
+            if tag >= 4 {
+                appendMenuItem(item, to: &apiCreditRows, tint: theme.tint) { [weak self] in self?.creditRowTapped(tag: tag) }
+            } else if tag == 0 || tag == 3 {
+                appendMenuItem(item, to: &usageCreditHeaderRows, tint: theme.tint) { [weak self] in self?.creditRowTapped(tag: tag) }
+            } else {
+                appendMenuItem(item, to: &usageCreditDetailRows, tint: theme.tint) { [weak self] in self?.creditRowTapped(tag: tag) }
+            }
         }
+        if !usageCreditHeaderRows.isEmpty {
+            sideRows.append(usageCreditHeaderRows.count > 1 ? .line(usageCreditHeaderRows) : usageCreditHeaderRows[0])
+        }
+        sideRows.append(contentsOf: usageCreditDetailRows)
 
         // Left column: header + the menu-style rows. Right column: the
         // headline usage row above the chart (or the weekly row when there
@@ -1172,7 +1167,14 @@ final class ProviderStatusController {
         } else {
             appendMenuItem(secondaryMenuItem, to: &rightRows, tint: theme.tint) { [weak self] in self?.openDashboard() }
         }
-        return [.columns(left: [rows[0]] + sideRows, right: rightRows)]
+        var sectionRows: [HoverRow] = [.columns(left: [rows[0]] + sideRows, right: rightRows)]
+        if !apiCreditRows.isEmpty {
+            // Place API credits + Top up + Monthly cap on one full-width line
+            // below the two-column block so it uses the space beneath the
+            // shorter right-hand graph without pushing the graph wider.
+            sectionRows.append(apiCreditRows.count > 1 ? .line(apiCreditRows) : apiCreditRows[0])
+        }
+        return sectionRows
     }
 
     // Collapses the rows appended since `start` into one side-by-side line,
@@ -1765,7 +1767,7 @@ final class WeeklySparkView: NSView {
         let nowIdx = flat.count
         guard nowIdx > 0 else {
             return CaptionText(
-                headline: "No usage recorded yet this week",
+                headline: "weekly - no usage recorded yet",
                 headlineColor: .secondaryLabelColor,
                 sub: ""
             )
@@ -1840,8 +1842,8 @@ final class WeeklySparkView: NSView {
         let exhaustsFirst = hoursToExhaustion < hoursToReset
         let usedPct = Int((model.currentPct * 100).rounded())
         let headline = exhaustsFirst
-            ? "\(usedPct)% used — ⚠ exhausts in \(fmtHM(hoursToExhaustion)) — before reset"
-            : "\(usedPct)% used — ✓ resets in \(fmtHM(hoursToReset))"
+            ? "weekly - \(usedPct)% used — ⚠ exhausts in \(fmtHM(hoursToExhaustion)) — before reset"
+            : "weekly - \(usedPct)% used — ✓ resets in \(fmtHM(hoursToReset))"
         let exhaustEpoch = model.nowEpoch + Double(hoursToExhaustion) * 3600
         let sub = exhaustsFirst
             ? "Projected limit reached: \(fmtClock(exhaustEpoch)) · Reset: \(fmtClock(model.windowEndEpoch))"
@@ -2330,6 +2332,8 @@ final class UsageHoverViewController: NSViewController {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var barView: CombinedBarView!
+    private var avatarView: AvatarStripView!
+    private var avatarAnimTimer: Timer?
     private var controllers: [ProviderStatusController] = []
     private var menuModel: NSMenu?
     private var refreshTimer: Timer?
@@ -2353,6 +2357,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hoverRefreshInFlight = false
     private var hoverRefreshResetWorkItem: DispatchWorkItem?
     private var activeModelNotificationKeys = Set<String>()
+
+    private var avatarMode: Bool {
+        get { UserDefaults.standard.bool(forKey: "avatarMode") }
+        set { UserDefaults.standard.set(newValue, forKey: "avatarMode") }
+    }
+
+    private static let avatarKinds: [AgentKind] = [.claude, .codex, .antigravity, .deepseek]
 
     private var barItemWidth: CGFloat {
         get {
@@ -2378,17 +2389,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private static let claudeBuildScriptURL = repoRootURL.appendingPathComponent("claude/scripts/build.js")
     private static let codexBuildScriptURL = repoRootURL.appendingPathComponent("codex/scripts/build.js")
     private static let antigravityBuildScriptURL = repoRootURL.appendingPathComponent("antigravity/scripts/build.js")
-    private static let claudeAccuracyURL = URL(fileURLWithPath: NSHomeDirectory())
-        .appendingPathComponent(".claude/claude-accuracy.json")
     private static let claudeCreditsURL = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent(".claude/claude-credits.json")
-    private static let codexAccuracyURL = URL(fileURLWithPath: NSHomeDirectory())
-        .appendingPathComponent(".codex/codex-accuracy.json")
     private static let deepseekDataURL = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent(".deepseek/deepseek-tracker-menubar.json")
     private static let deepseekBuildScriptURL = repoRootURL.appendingPathComponent("deepseek/scripts/build.js")
-    private static let accuracyScriptURL = repoRootURL.appendingPathComponent("accuracy/run_inspect.sh")
-    private var accuracyInFlight = false
     private static let debugScriptURL = repoRootURL.appendingPathComponent("debug/run_debug.sh")
     private static let debugStatusURL = repoRootURL.appendingPathComponent("debug/status.json")
     private var debugInFlight = false
@@ -2411,21 +2416,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ProviderStatusController(
                 dataURL: Self.claudeDataURL,
                 weeklyResetCacheURL: Self.claudeRateLimitCacheURL,
-                openTitle: "Open Claude Dashboard",
+                openTitle: "Dashboard",
                 sectionTitle: "Claude",
                 fallbackBuildCommand: "npm run build:claude",
                 theme: ProviderTheme(
                     tint: NSColor(calibratedRed: 0.78, green: 0.32, blue: 0.08, alpha: 0.82)
                 ),
                 usagePageURL: URL(string: "https://claude.ai/settings/usage"),
-                accuracyURL: Self.claudeAccuracyURL,
                 creditsURL: Self.claudeCreditsURL,
                 resetsKey: "claude",
                 resetsURL: Self.claudeCreditsURL
             ),
             ProviderStatusController(
                 dataURL: Self.codexDataURL,
-                openTitle: "Open Codex Dashboard",
+                openTitle: "Dashboard",
                 sectionTitle: "Codex",
                 fallbackBuildCommand: "npm run build:codex",
                 theme: ProviderTheme(
@@ -2433,17 +2437,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 ),
                 usagePageURL: URL(string: "https://chatgpt.com/settings/usage?tab=overview"),
                 apiCreditURL: URL(string: "https://platform.openai.com/home"),
-                accuracyURL: Self.codexAccuracyURL,
                 resetsKey: "codex",
                 resetsURL: Self.claudeCreditsURL
             ),
             ProviderStatusController(
                 dataURL: Self.antigravityDataURL,
-                openTitle: "Open Antigravity Dashboard",
+                openTitle: "Dashboard",
                 sectionTitle: "Antigravity",
                 fallbackBuildCommand: "npm run build:antigravity",
                 theme: ProviderTheme(
-                    tint: NSColor(calibratedRed: 0.12, green: 0.56, blue: 0.42, alpha: 0.80)
+                    tint: NSColor(calibratedRed: 0.486, green: 0.302, blue: 0.980, alpha: 0.90),
+                    borderColors: [
+                        NSColor(calibratedRed: 0.259, green: 0.522, blue: 0.957, alpha: 1.0), // Google Blue (top-left)
+                        NSColor(calibratedRed: 0.204, green: 0.659, blue: 0.325, alpha: 1.0), // Google Green (top-right)
+                        NSColor(calibratedRed: 0.984, green: 0.737, blue: 0.020, alpha: 1.0), // Google Yellow (bottom-right)
+                        NSColor(calibratedRed: 0.918, green: 0.263, blue: 0.208, alpha: 1.0), // Google Red (bottom-left)
+                    ]
                 ),
                 usagePageURL: URL(string: "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=General"),
                 usagePageNote: "Usage page: open link, then click Models in the menu"
@@ -2470,6 +2479,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         alertFlashTimer = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { [weak self] _ in
             self?.tickAlertFlash()
         }
+        avatarAnimTimer?.invalidate()
+        avatarAnimTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, self.avatarMode else { return }
+            self.avatarView.frameIndex += 1
+            self.avatarView.needsDisplay = true
+        }
     }
 
     private func buildMenu() {
@@ -2489,7 +2504,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             barView.onMouseEntered = { [weak self] in self?.showUsageHover() }
             barView.onMouseExited = { [weak self] in self?.scheduleHideUsageHover() }
             btn.addSubview(barView)
+            let avatarW = AvatarStripView.preferredWidth(count: Self.avatarKinds.count)
+            avatarView = AvatarStripView(frame: NSRect(x: 2, y: 0, width: avatarW, height: NSStatusBar.system.thickness))
+            avatarView.autoresizingMask = .height
+            avatarView.onMouseEntered = { [weak self] in self?.showUsageHover() }
+            avatarView.onMouseExited = { [weak self] in self?.scheduleHideUsageHover() }
+            btn.addSubview(avatarView)
         }
+        applyDisplayMode()
 
         let menu = NSMenu()
         for controller in controllers {
@@ -2553,9 +2575,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func applyBarWidth(_ newWidth: CGFloat) {
         barItemWidth = newWidth
-        statusItem.length = newWidth + 4
         barView.frame = NSRect(x: 2, y: 0, width: newWidth, height: barView.frame.height)
         barView.needsDisplay = true
+        if !avatarMode { statusItem.length = newWidth + 4 }
+    }
+
+    private func applyDisplayMode() {
+        barView.isHidden = avatarMode
+        avatarView.isHidden = !avatarMode
+        statusItem.length = (avatarMode ? avatarView.frame.width : barItemWidth) + 4
+    }
+
+    private func toggleDisplayMode() {
+        avatarMode.toggle()
+        applyDisplayMode()
+        refreshFromDataFiles()
+    }
+
+    private func avatarAgents() -> [AvatarStripView.Agent] {
+        let now = Date().timeIntervalSince1970
+        var inputs = controllers.map { $0.avatarMoodInput(now: now) }
+        if let deepseekController { inputs.append(deepseekController.avatarMoodInput(now: now)) }
+        return zip(Self.avatarKinds, inputs).map { kind, input in
+            AvatarStripView.Agent(kind: kind, state: AgentMoodClassifier.classify(input))
+        }
     }
 
     private func refreshAll(forceAntigravityUsage: Bool = false) {
@@ -2580,6 +2623,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         controllers.forEach { $0.refresh() }
         deepseekController?.refresh()
         barView.providers = controllers.map { $0.barState() }
+        avatarView.agents = avatarAgents()
+        avatarView.needsDisplay = true
         if !hasActiveModelAlert() {
             barView.alertFlashOn = true
         }
@@ -2644,6 +2689,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ) { [weak self] in self?.runHoverRefreshNow() },
             .button(title: "Restart", tint: nil) { [weak self] in self?.runHoverRestartApp() },
             .button(title: "Quit", tint: nil) { NSApp.terminate(nil) },
+            .button(title: avatarMode ? "Show Bars" : "Show Avatars", tint: nil) { [weak self] in
+                self?.toggleDisplayMode()
+                self?.showUsageHover()
+            },
             .slider(label: "Width", value: Double(barItemWidth), minValue: 10, maxValue: 120) { [weak self] newWidth in
                 self?.applyBarWidth(newWidth)
             },
@@ -3023,34 +3072,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc func openDeepSeekUsageFromMenuItem(_ sender: NSMenuItem) {
         guard let controller = sender.representedObject as? DeepSeekBalanceController else { return }
         controller.openUsagePage()
-    }
-
-    @objc func runAccuracyCheckFromMenuItem(_ sender: NSMenuItem) {
-        guard let controller = sender.representedObject as? ProviderStatusController else { return }
-        runAccuracyCheck(for: controller)
-    }
-
-    func runAccuracyCheck(for controller: ProviderStatusController?) {
-        guard !accuracyInFlight else { return }
-        guard controller?.accuracyURL != nil else { return }
-        guard FileManager.default.fileExists(atPath: Self.accuracyScriptURL.path) else { return }
-        accuracyInFlight = true
-        buildQueue.async { [weak self] in
-            guard let self else { return }
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            task.arguments = [Self.accuracyScriptURL.path, "--force"]
-            task.currentDirectoryURL = Self.repoRootURL
-            if let devnull = FileHandle(forWritingAtPath: "/dev/null") {
-                task.standardOutput = devnull
-                task.standardError = devnull
-            }
-            do { try task.run(); task.waitUntilExit() } catch {}
-            DispatchQueue.main.async { [weak self] in
-                self?.accuracyInFlight = false
-                self?.refreshFromDataFiles()
-            }
-        }
     }
 
     // MARK: - Debug Issue

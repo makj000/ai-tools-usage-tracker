@@ -92,7 +92,6 @@ test("shows provider colors in mouseover text", () => {
   assert.match(source, /var rows: \[HoverRow\] = \[\.header\(sectionTitle, theme\.tint\)\]/);
   assert.match(source, /appendMenuItem\(primaryMenuItem, to: &rows, tint: theme\.tint\)/);
   assert.match(source, /appendMenuItem\(openUsageMenuItem, to: &sideRows, tint: theme\.tint\)/);
-  assert.match(source, /appendMenuItem\(accuracyMenuItem, to: &sideRows, tint: theme\.tint\)/);
   assert.match(source, /HoverTextLineView\(text: text, isHeader: true, tint: tint\)/);
   assert.match(source, /HoverTextLineView\(text: text, tint: tint\)/);
   assert.match(source, /HoverButtonLineView\(title: title, tint: tint, action: action\)/);
@@ -125,7 +124,6 @@ test("renders actionable hover rows as buttons", () => {
   assert.match(source, /appendMenuItem\(openUsageMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak self\] in self\?\.openUsagePage\(\) \}/);
   assert.match(source, /appendMenuItem\(apiCreditMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak self\] in self\?\.openApiCredit\(\) \}/);
   assert.match(source, /appendMenuItem\(apiBillingMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak self\] in self\?\.openApiBilling\(\) \}/);
-  assert.match(source, /appendMenuItem\(accuracyCheckMenuItem, to: &sideRows, tint: theme\.tint\) \{ \[weak target, weak self\] in target\?\.runAccuracyCheck\(for: self\) \}/);
 });
 
 test("makes hover text rows selectable for copying", () => {
@@ -298,7 +296,7 @@ test("shows the remaining usage limit resets for Claude and Codex from the share
 test("includes Antigravity as a first-class 5h + weekly provider in the menu bar", () => {
   assert.match(source, /antigravityDataURL[\s\S]*?\.gemini\/antigravity-cli\/antigravity-tracker-menubar\.json/);
   assert.match(source, /antigravityBuildScriptURL = repoRootURL\.appendingPathComponent\("antigravity\/scripts\/build\.js"\)/);
-  assert.match(source, /openTitle: "Open Antigravity Dashboard",\s*\n\s*sectionTitle: "Antigravity"/);
+  assert.match(source, /openTitle: "Dashboard",\s*\n\s*sectionTitle: "Antigravity"/);
   assert.match(source, /https:\/\/antigravity\.google\.com\/remote\?settingsOpen=true&settingsScreen=General/);
   assert.match(source, /usagePageNote: "Usage page: open link, then click Models in the menu"/);
   assert.match(source, /refreshAntigravityMenubarData\(forceUsage:/);
@@ -317,6 +315,52 @@ test("draws pure opaque white icon cards with colored borders so wallpaper never
   assert.match(deepseekDraw[0], /NSColor\.white\.setFill\(\)/);
   assert.match(deepseekDraw[0], /Self\.deepSeekBorderColor\.setStroke\(\)/);
   assert.doesNotMatch(deepseekDraw[0], /NSColor\.labelColor/);
+});
+
+test("keeps last known good provider data on transient JSON decode glitches", () => {
+  assert.match(source, /if FileManager\.default\.fileExists\(atPath: dataURL\.path\), let existing = currentData/);
+});
+
+test("places Claude API credits, Top up, and Monthly cap on one full-width line below the columns", () => {
+  assert.match(source, /var apiCap = "Monthly cap: click to change"/);
+  assert.match(source, /apiCap = "Monthly cap \$\\\(String\(format: "%.0f", limit\)\)"/);
+  assert.match(source, /Self\.creditsBalanceTitle\("API credits", status\?\.api\),\s*\n\s*"Top up",\s*\n\s*apiCap,/);
+  assert.match(source, /sectionRows\.append\(apiCreditRows\.count > 1 \? \.line\(apiCreditRows\) : apiCreditRows\[0\]\)/);
+});
+
+test("places Claude Usage credits and Top up together on the first row of the usage credit section", () => {
+  assert.match(source, /Self\.creditsBalanceTitle\("Usage credits", usage\),\s*\n\s*switchTitle,\s*\n\s*cap,\s*\n\s*"Top up",/);
+  assert.match(source, /else if tag == 0 \|\| tag == 3/);
+  assert.match(source, /sideRows\.append\(usageCreditHeaderRows\.count > 1 \? \.line\(usageCreditHeaderRows\) : usageCreditHeaderRows\[0\]\)/);
+});
+
+test("uses concise Dashboard and Official usage page link titles and puts DeepSeek's link first", () => {
+  assert.match(source, /openUsageMenuItem = NSMenuItem\(title: "Official usage page"/);
+  assert.doesNotMatch(source, /Open (Claude|Codex|Antigravity) Dashboard/);
+  const deepseekSource = fs.readFileSync(path.join(__dirname, "..", "Sources", "DeepSeekStatusController.swift"), "utf8");
+  assert.match(deepseekSource, /var sideRows: \[HoverRow\] = \[\s*\n\s*\.button\(title: "Official usage page"/);
+  assert.doesNotMatch(deepseekSource, /Open DeepSeek Usage Page/);
+});
+
+test("prefixes the weekly sparkline headline with 'weekly - ' for all providers", () => {
+  assert.match(source, /"weekly - \\\(usedPct\)% used — ⚠ exhausts in/);
+  assert.match(source, /"weekly - \\\(usedPct\)% used — ✓ resets in/);
+});
+
+test("uses a 4-color Google border and Gemini purple tint for Antigravity", () => {
+  assert.match(source, /let borderColors: \[NSColor\]\?/);
+  assert.match(source, /private func drawFourColorBorder\(in rect: NSRect, colors: \[NSColor\]\)/);
+  assert.match(source, /Google Blue \(top-left\)/);
+  assert.match(source, /Google Green \(top-right\)/);
+  assert.match(source, /Google Yellow \(bottom-right\)/);
+  assert.match(source, /Google Red \(bottom-left\)/);
+});
+
+test("uses a thick 2.5pt border for all menu bar agent cards and removes accuracy checker UI", () => {
+  assert.match(source, /private static let cardBorderWidth: CGFloat = 2\.5/);
+  assert.doesNotMatch(source, /struct AccuracyStatus/);
+  assert.doesNotMatch(source, /Run accuracy check now/);
+  assert.doesNotMatch(source, /accuracyMenuItem/);
 });
 
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);

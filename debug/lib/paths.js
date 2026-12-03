@@ -19,7 +19,6 @@ const DIFF_PATH = path.join(DEBUG_DIR, "last-diff.txt");
 const CLAUDE_MENUBAR_JSON = path.join(CLAUDE_DIR, "claude-tracker-menubar.json");
 const CODEX_MENUBAR_JSON = path.join(CODEX_DIR, "codex-tracker-menubar.json");
 const EVENTS_PATH = path.join(REPO_ROOT, "claude", "data", "events.jsonl");
-const ACCURACY_HISTORY_PATH = path.join(REPO_ROOT, "accuracy", "history.jsonl");
 
 /**
  * Pick which CLI should handle this debug pass: whichever provider has more
@@ -48,6 +47,5 @@ module.exports = {
   CLAUDE_MENUBAR_JSON,
   CODEX_MENUBAR_JSON,
   EVENTS_PATH,
-  ACCURACY_HISTORY_PATH,
   pickAgent,
 };
