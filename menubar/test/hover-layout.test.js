@@ -400,8 +400,7 @@ test("draws wide hatless/footless avatars with large faces and oversized side pr
   assert.match(avatarSource, /final class AgentSpritePreviewView: NSView/);
   assert.match(avatarSource, /init\(state: AgentMoodState, kind: AgentKind = \.outline/);
   assert.match(avatarSource, /if kind == \.outline/);
-  assert.match(source, /AgentSprite\.width\(forHeight: effectiveAvatarHeight\(barHeight: height, scale: scale\)\) \+ avatarGap/);
-  assert.match(source, /let spriteWidth = AgentSprite\.width\(forHeight: spriteHeight\)/);
+  assert.match(source, /avatarContentWidth\(pixel: avatarPixel\(barHeight: height, scale: scale\), showFaces: showFaces\) \+ avatarGap \+ avatarPadding \* 2/);
   assert.match(source, /makeMoodLegendView\(\)/);
   assert.match(source, /AgentSpritePreviewView\(state: entry\.state/);
 });
@@ -418,6 +417,21 @@ test("auto-shrinks when macOS hides or clips an overflowing status item and rest
   assert.match(source, /NSApplication\.didChangeScreenParametersNotification/);
   assert.match(source, /NSWindow\.didChangeOcclusionStateNotification/);
   assert.match(source, /clearSavedStatusItemPositions\(\)/);
+});
+
+test("avatar slot: optional face, two colored 5h bars, lifted mood prop, two weekly bars", () => {
+  const avatarSource = fs.readFileSync(path.join(__dirname, "..", "Sources", "AvatarView.swift"), "utf8");
+  assert.match(source, /UserDefaults\.standard\.object\(forKey: "showFaces"\) as\? Bool \?\? false/);
+  assert.match(source, /title: showFaces \? "Hide Faces" : "Show Faces"/);
+  assert.match(source, /let usageColor = provider\.topAlertLevel == \.none \? tint : barFillColor\(for: provider\.topAlertLevel\)/);
+  assert.match(source, /bar\(layout\.timeBar, pct: provider\.windowTimePct/);
+  assert.match(source, /bar\(usageRow, pct: provider\.bottomPct/);
+  assert.match(source, /bar\(timeRow, pct: weekPct/);
+  assert.match(source, /\} else if layout != nil \{/);
+  assert.match(avatarSource, /static func propRowShift\(_ grid: \[\[Character\]\]\) -> Int/);
+  assert.match(avatarSource, /static let propMaxBottomRow = 10/);
+  assert.match(source, /let room = barHeight - avatarInsetY \* 2 - weeklyBarHeight \* 2 - bottomBarGap \* 2/);
+  assert.match(source, /static let weeklyBarHeight: CGFloat = 3/);
 });
 
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed\n`);

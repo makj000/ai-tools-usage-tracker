@@ -301,6 +301,49 @@ struct AgentAvatar {
 }
 
 extension AgentSprite {
+    /// Columns `0..<faceColumns` hold the face; the mood prop fills the remaining columns.
+    static let faceColumns = 14
+    static var propColumnCount: Int { gridWidth - faceColumns }
+    /// The menu bar lifts the mood prop so it ends on this row, leaving the bottom rows for the weekly bars.
+    static let propMaxBottomRow = 10
+
+    /// Rows to lift the mood prop so its lowest pixel is at most `propMaxBottomRow`, without clipping its top.
+    static func propRowShift(_ grid: [[Character]]) -> Int {
+        var top = Int.max
+        var bottom = -1
+        for (row, line) in grid.enumerated() {
+            for col in faceColumns..<gridWidth where line[col] != "." {
+                top = min(top, row)
+                bottom = max(bottom, row)
+            }
+        }
+        guard bottom >= 0 else { return 0 }
+        return min(top, max(0, bottom - propMaxBottomRow))
+    }
+
+    /// Menu bar drawing: the face (when `faceRect` is set) is scaled into `faceRect`; the mood prop keeps
+    /// `pixel` size, starts at `propMinX`, and is lifted by `propRowShift` from `top`.
+    static func drawParts(_ avatar: AgentAvatar, frame: Int, top: CGFloat, pixel: CGFloat, faceRect: NSRect?, propMinX: CGFloat, view: NSView) {
+        let grid = grid(kind: avatar.kind, state: avatar.state, frame: frame)
+        let shift = propRowShift(grid)
+        let alpha: CGFloat = avatar.state.mood == .ghost ? 0.55 : 1
+        for (row, line) in grid.enumerated() {
+            for (col, ch) in line.enumerated() {
+                let cell: NSRect
+                if col < faceColumns {
+                    guard let faceRect else { continue }
+                    let size = faceRect.width / CGFloat(faceColumns)
+                    cell = NSRect(x: faceRect.minX + CGFloat(col) * size, y: faceRect.maxY - CGFloat(row + 1) * size, width: size, height: size)
+                } else {
+                    cell = NSRect(x: propMinX + CGFloat(col - faceColumns) * pixel, y: top - CGFloat(row - shift + 1) * pixel, width: pixel, height: pixel)
+                }
+                guard let color = color(for: ch, kind: avatar.kind, mood: avatar.state.mood, col: col, row: row) else { continue }
+                color.withAlphaComponent(alpha).setFill()
+                view.backingAlignedRect(cell, options: .alignAllEdgesNearest).fill()
+            }
+        }
+    }
+
     /// Draws the sprite filling `rect`'s height with square grid pixels, snapped to device pixels.
     static func draw(_ avatar: AgentAvatar, frame: Int, in rect: NSRect, view: NSView) {
         let pixel = rect.height / CGFloat(gridHeight)
