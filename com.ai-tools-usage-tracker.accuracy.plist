@@ -14,7 +14,7 @@
   <key>WorkingDirectory</key>
   <string>__ROOT__</string>
 
-  <!-- Fires hourly; run_inspect.sh enforces the adaptive cadence via state.json. -->
+  <!-- Fires hourly to refresh credits and usage-limit resets. -->
   <key>StartInterval</key>
   <integer>3600</integer>
 

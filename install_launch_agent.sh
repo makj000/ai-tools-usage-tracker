@@ -7,7 +7,7 @@ GUI_DOMAIN="gui/$(id -u)"
 
 mkdir -p "$TARGET_DIR" "$ROOT/logs"
 
-# Both launch agents: the menu bar app and the periodic accuracy inspector.
+# Launch agents: the menu bar app, the hourly credits refresh, and the advisor.
 LABELS=(
   "com.ai-tools-usage-tracker.menubar"
   "com.ai-tools-usage-tracker.accuracy"

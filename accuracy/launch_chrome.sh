@@ -11,7 +11,8 @@
 # Sign into claude.ai and chatgpt.com once in this window; the session persists.
 #
 #   ./accuracy/launch_chrome.sh            # headed (use for the one-time login)
-#   ACCURACY_HEADLESS=1 ./accuracy/launch_chrome.sh   # headless (for scheduled runs)
+#   ACCURACY_HEADLESS=1 ./accuracy/launch_chrome.sh   # headless (manual only: claude.ai's
+#   Cloudflare check blocks it and it can't read the Keychain-encrypted login cookies)
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -48,5 +49,12 @@ echo "Launching Chrome with remote debugging on port ${PORT} (profile: ${PROFILE
   "https://chatgpt.com/settings/usage?tab=overview" \
   >/dev/null 2>&1 &
 
-echo "Chrome launched (pid $!). Sign into both sites, then run:"
-echo "  node accuracy/scrape.js --login   # confirms the session is ready"
+echo "Chrome launched (pid $!)."
+
+# Callers attach right after this script returns, so wait for the CDP port.
+for _ in {1..30}; do
+  curl -s "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1 && exit 0
+  sleep 0.5
+done
+echo "Chrome did not open CDP port $PORT within 15s" >&2
+exit 1

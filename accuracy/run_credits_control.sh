@@ -4,5 +4,6 @@ set -uo pipefail
 ACC="$(cd "$(dirname "$0")" && pwd)"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 export ACCURACY_BROWSER="${ACCURACY_BROWSER:-cdp}"
-ACCURACY_HEADLESS=1 "$ACC/launch_chrome.sh" >/dev/null 2>&1 || true
+mkdir -p "$ACC/../logs"
+"$ACC/launch_chrome.sh" >>"$ACC/../logs/credits.log" 2>&1 || true
 cd "$ACC" && exec node credits_control.js "$@"

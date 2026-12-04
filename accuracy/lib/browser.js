@@ -6,10 +6,25 @@ const { PROFILE_DIR } = require("./paths");
 const BROWSER_MODE = (process.env.ACCURACY_BROWSER || "cdp").toLowerCase();
 const CDP_ENDPOINT = process.env.ACCURACY_CDP_ENDPOINT || "http://127.0.0.1:9222";
 
+// Chrome refuses Playwright's attach ("Browser context management is not
+// supported") while it has no open window, e.g. after the user closes it.
+async function ensurePageTarget(endpoint, fetchFn = fetch) {
+  const call = async (url, opts = {}) => {
+    const res = await fetchFn(url, { ...opts, signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error(`${opts.method || "GET"} ${url} returned HTTP ${res.status}`);
+    return res;
+  };
+  const targets = await (await call(`${endpoint}/json/list`)).json();
+  if (targets.some((t) => t.type === "page")) return false;
+  await call(`${endpoint}/json/new?about:blank`, { method: "PUT" });
+  return true;
+}
+
 async function getContext(chromium, { headless }) {
   if (BROWSER_MODE === "cdp") {
     let browser;
     try {
+      await ensurePageTarget(CDP_ENDPOINT);
       browser = await chromium.connectOverCDP(CDP_ENDPOINT);
     } catch (e) {
       throw new Error(
@@ -44,6 +59,7 @@ async function readBodyText(page) {
 }
 
 module.exports = {
+  ensurePageTarget,
   getContext,
   looksLikeLoginWall,
   readBodyText,

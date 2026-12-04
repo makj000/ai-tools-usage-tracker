@@ -2,6 +2,7 @@
 'use strict';
 
 const assert = require('assert');
+const { ensurePageTarget } = require('../lib/browser.js');
 const { parseUsageCredits, parseApiCredits, parseApiLimit, parseClaudeResets, parseCodexResets, mergeSection } = require('../credits.js');
 
 let passed = 0;
@@ -149,5 +150,49 @@ test('failed resets scrape keeps the last good count and its asOf', () => {
   );
 });
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+async function asyncTest(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`  PASS  ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`  FAIL  ${name}`);
+    console.log(`        ${error.message}`);
+  }
+}
+
+function fakeFetch(targets, { failPut = false } = {}) {
+  const calls = [];
+  const fn = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    calls.push(`${method} ${url}`);
+    const ok = !(failPut && method === 'PUT');
+    return { ok, status: ok ? 200 : 500, json: async () => targets };
+  };
+  return { fn, calls };
+}
+
+(async () => {
+  console.log('\nbrowser attach');
+
+  await asyncTest('opens a blank tab when Chrome has no open window', async () => {
+    const { fn, calls } = fakeFetch([{ type: 'service_worker' }]);
+    assert.strictEqual(await ensurePageTarget('http://x:9222', fn), true);
+    assert.deepStrictEqual(calls, ['GET http://x:9222/json/list', 'PUT http://x:9222/json/new?about:blank']);
+  });
+
+  await asyncTest('leaves Chrome alone when a page is already open', async () => {
+    const { fn, calls } = fakeFetch([{ type: 'page' }]);
+    assert.strictEqual(await ensurePageTarget('http://x:9222', fn), false);
+    assert.deepStrictEqual(calls, ['GET http://x:9222/json/list']);
+  });
+
+  await asyncTest('reports a failed tab creation instead of claiming success', async () => {
+    const { fn } = fakeFetch([], { failPut: true });
+    await assert.rejects(ensurePageTarget('http://x:9222', fn), /returned HTTP 500/);
+  });
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();
