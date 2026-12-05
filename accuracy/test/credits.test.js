@@ -2,7 +2,7 @@
 'use strict';
 
 const assert = require('assert');
-const { ensurePageTarget } = require('../lib/browser.js');
+const { SCRAPER_IDLE_URL, ensurePageTarget, acquireScraperPage, parkScraperPage } = require('../lib/browser.js');
 const { parseUsageCredits, parseApiCredits, parseApiLimit, parseClaudeResets, parseCodexResets, mergeSection } = require('../credits.js');
 
 let passed = 0;
@@ -191,6 +191,93 @@ function fakeFetch(targets, { failPut = false } = {}) {
   await asyncTest('reports a failed tab creation instead of claiming success', async () => {
     const { fn } = fakeFetch([], { failPut: true });
     await assert.rejects(ensurePageTarget('http://x:9222', fn), /returned HTTP 500/);
+  });
+
+  function fakePage(url, { closed = false } = {}) {
+    const navs = [];
+    return {
+      url: () => url,
+      isClosed: () => closed,
+      goto: async (u) => { navs.push(u); url = u; },
+      navs,
+    };
+  }
+
+  await asyncTest('acquireScraperPage reuses the existing dedicated scraper tab over user or blank tabs', async () => {
+    const userTab = fakePage('https://mail.google.com/');
+    const blankTab = fakePage('about:blank');
+    const scraperTab = fakePage(SCRAPER_IDLE_URL);
+    let newPageCalled = false;
+    const context = {
+      pages: () => [userTab, blankTab, scraperTab],
+      newPage: async () => { newPageCalled = true; return fakePage('about:blank'); },
+    };
+    const picked = await acquireScraperPage(context);
+    assert.strictEqual(picked, scraperTab);
+    assert.strictEqual(newPageCalled, false);
+  });
+
+  await asyncTest('acquireScraperPage reuses a bare about:blank tab when no dedicated tab exists', async () => {
+    const userTab = fakePage('https://docs.google.com/spreadsheets/d/1');
+    const blankTab = fakePage('about:blank');
+    const context = {
+      pages: () => [userTab, blankTab],
+      newPage: async () => { throw new Error('should not call newPage'); },
+    };
+    const picked = await acquireScraperPage(context);
+    assert.strictEqual(picked, blankTab);
+  });
+
+  await asyncTest('acquireScraperPage opens a background tab over CDP instead of hijacking user tabs', async () => {
+    const userTab = fakePage('https://claude.ai/artifact/abc');
+    const created = fakePage(SCRAPER_IDLE_URL);
+    const cdpCalls = [];
+    let detached = false;
+    let resolveWait;
+    const context = {
+      pages: () => [userTab],
+      waitForEvent: (ev) => {
+        assert.strictEqual(ev, 'page');
+        return new Promise((r) => { resolveWait = r; });
+      },
+      newPage: async () => { throw new Error('should not call foreground newPage in CDP mode'); },
+    };
+    const browser = {
+      newBrowserCDPSession: async () => ({
+        send: async (method, params) => {
+          cdpCalls.push({ method, params });
+          resolveWait(created);
+        },
+        detach: async () => { detached = true; },
+      }),
+    };
+    const picked = await acquireScraperPage(context, { browser });
+    assert.strictEqual(picked, created);
+    assert.deepStrictEqual(cdpCalls, [{
+      method: 'Target.createTarget',
+      params: { url: SCRAPER_IDLE_URL, background: true },
+    }]);
+    assert.strictEqual(detached, true);
+  });
+
+  await asyncTest('acquireScraperPage falls back to context.newPage when not using CDP', async () => {
+    const created = fakePage('about:blank');
+    const context = {
+      pages: () => [fakePage('https://example.com/')],
+      newPage: async () => created,
+    };
+    const picked = await acquireScraperPage(context, { browser: null });
+    assert.strictEqual(picked, created);
+  });
+
+  await asyncTest('parkScraperPage navigates an open page to SCRAPER_IDLE_URL and ignores closed/null pages', async () => {
+    const p = fakePage('https://chatgpt.com/settings/usage?tab=overview');
+    await parkScraperPage(p);
+    assert.deepStrictEqual(p.navs, [SCRAPER_IDLE_URL]);
+    const closed = fakePage('https://claude.ai/settings/usage', { closed: true });
+    await parkScraperPage(closed);
+    assert.deepStrictEqual(closed.navs, []);
+    await parkScraperPage(null);
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

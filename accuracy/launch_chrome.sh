@@ -11,6 +11,7 @@
 # Sign into claude.ai and chatgpt.com once in this window; the session persists.
 #
 #   ./accuracy/launch_chrome.sh            # headed (use for the one-time login)
+#   ACCURACY_BACKGROUND=1 ./accuracy/launch_chrome.sh # headed in background (no focus steal)
 #   ACCURACY_HEADLESS=1 ./accuracy/launch_chrome.sh   # headless (manual only: claude.ai's
 #   Cloudflare check blocks it and it can't read the Keychain-encrypted login cookies)
 set -uo pipefail
@@ -39,17 +40,27 @@ if [[ "${ACCURACY_HEADLESS:-0}" == "1" ]]; then
 fi
 
 echo "Launching Chrome with remote debugging on port ${PORT} (profile: ${PROFILE})"
-"$CHROME" \
-  --remote-debugging-port="$PORT" \
-  --user-data-dir="$PROFILE" \
-  --no-first-run \
-  --no-default-browser-check \
-  "${HEADLESS_ARGS[@]}" \
-  "https://claude.ai/settings/usage" \
-  "https://chatgpt.com/settings/usage?tab=overview" \
-  >/dev/null 2>&1 &
-
-echo "Chrome launched (pid $!)."
+if [[ "${ACCURACY_BACKGROUND:-0}" == "1" && "${ACCURACY_HEADLESS:-0}" != "1" ]]; then
+  open -g -n -a "/Applications/Google Chrome.app" --args \
+    --remote-debugging-port="$PORT" \
+    --user-data-dir="$PROFILE" \
+    --no-first-run \
+    --no-default-browser-check \
+    "about:blank#ai-tools-usage-tracker" \
+    >/dev/null 2>&1
+  echo "Chrome launched in background."
+else
+  "$CHROME" \
+    --remote-debugging-port="$PORT" \
+    --user-data-dir="$PROFILE" \
+    --no-first-run \
+    --no-default-browser-check \
+    "${HEADLESS_ARGS[@]}" \
+    "https://claude.ai/settings/usage" \
+    "https://chatgpt.com/settings/usage?tab=overview" \
+    >/dev/null 2>&1 &
+  echo "Chrome launched (pid $!)."
+fi
 
 # Callers attach right after this script returns, so wait for the CDP port.
 for _ in {1..30}; do

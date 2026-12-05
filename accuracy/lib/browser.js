@@ -5,6 +5,7 @@ const { PROFILE_DIR } = require("./paths");
 
 const BROWSER_MODE = (process.env.ACCURACY_BROWSER || "cdp").toLowerCase();
 const CDP_ENDPOINT = process.env.ACCURACY_CDP_ENDPOINT || "http://127.0.0.1:9222";
+const SCRAPER_IDLE_URL = "about:blank#ai-tools-usage-tracker";
 
 // Chrome refuses Playwright's attach ("Browser context management is not
 // supported") while it has no open window, e.g. after the user closes it.
@@ -35,13 +36,43 @@ async function getContext(chromium, { headless }) {
     }
     const contexts = browser.contexts();
     const context = contexts.length ? contexts[0] : await browser.newContext();
-    return { context, cleanup: async () => { try { await browser.close(); } catch {} } };
+    return { context, browser, cleanup: async () => { try { await browser.close(); } catch {} } };
   }
   const context = await chromium.launchPersistentContext(PROFILE_DIR, {
     headless,
     viewport: { width: 1280, height: 1400 },
   });
-  return { context, cleanup: async () => { try { await context.close(); } catch {} } };
+  return { context, browser: null, cleanup: async () => { try { await context.close(); } catch {} } };
+}
+
+// Reuse a dedicated scraper tab (or bare about:blank) so we never hijack a
+// user's open tabs or steal focus with foreground context.newPage() popups.
+// If none exists in CDP mode, open one in the background via Target.createTarget.
+async function acquireScraperPage(context, { browser = null, idleUrl = SCRAPER_IDLE_URL } = {}) {
+  const openPages = context.pages().filter((p) => !p.isClosed());
+  const dedicated = openPages.find((p) => p.url() === idleUrl);
+  if (dedicated) return dedicated;
+  const blank = openPages.find((p) => p.url() === "about:blank");
+  if (blank) return blank;
+
+  if (browser && typeof browser.newBrowserCDPSession === "function") {
+    const cdp = await browser.newBrowserCDPSession();
+    try {
+      const pagePromise = context.waitForEvent("page", { timeout: 5000 });
+      await cdp.send("Target.createTarget", { url: idleUrl, background: true });
+      return await pagePromise;
+    } finally {
+      await cdp.detach().catch(() => {});
+    }
+  }
+  return context.newPage();
+}
+
+async function parkScraperPage(page, { idleUrl = SCRAPER_IDLE_URL } = {}) {
+  if (!page || page.isClosed()) return;
+  try {
+    await page.goto(idleUrl, { waitUntil: "domcontentloaded", timeout: 10000 });
+  } catch {}
 }
 
 function looksLikeLoginWall(url, text) {
@@ -59,8 +90,11 @@ async function readBodyText(page) {
 }
 
 module.exports = {
+  SCRAPER_IDLE_URL,
   ensurePageTarget,
   getContext,
+  acquireScraperPage,
+  parkScraperPage,
   looksLikeLoginWall,
   readBodyText,
 };

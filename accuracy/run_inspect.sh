@@ -10,7 +10,7 @@ NODE_BIN="$(command -v node || echo /usr/local/bin/node)"
 export ACCURACY_BROWSER="${ACCURACY_BROWSER:-cdp}"
 if [[ "$ACCURACY_BROWSER" == "cdp" ]]; then
   mkdir -p "$ROOT/logs"
-  "$ACC/launch_chrome.sh" >>"$ROOT/logs/credits.log" 2>&1 || true
+  ACCURACY_BACKGROUND=1 "$ACC/launch_chrome.sh" >>"$ROOT/logs/credits.log" 2>&1 || true
 fi
 
 mkdir -p "$ROOT/logs"

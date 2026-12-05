@@ -14,7 +14,7 @@
 const fs = require("fs");
 const path = require("path");
 const { SNAPSHOTS_DIR, CREDITS_PATH } = require("./lib/paths");
-const { getContext, readBodyText, looksLikeLoginWall } = require("./lib/browser");
+const { getContext, acquireScraperPage, parkScraperPage, readBodyText, looksLikeLoginWall } = require("./lib/browser");
 
 const USAGE_URL = "https://claude.ai/settings/usage";
 const API_URL = "https://platform.claude.com/settings/billing";
@@ -125,8 +125,7 @@ function parseApiLimit(text) {
   };
 }
 
-async function capture(context, key, url, parse, extract, ready = "balance") {
-  const page = await context.newPage();
+async function capture(page, key, url, parse, extract, ready = "balance") {
   let text = "";
   let finalUrl = url;
   let extra = {};
@@ -143,8 +142,6 @@ async function capture(context, key, url, parse, extract, ready = "balance") {
   } catch (e) {
     text = text || (await readBodyText(page));
     return { text, status: "error", error: e.message };
-  } finally {
-    await page.close();
   }
   fs.mkdirSync(SNAPSHOTS_DIR, { recursive: true });
   fs.writeFileSync(path.join(SNAPSHOTS_DIR, `credits-${key}.txt`), `URL: ${finalUrl}\n\n${text}`);
@@ -167,19 +164,26 @@ async function main() {
     process.exit(3);
   }
 
-  let context, cleanup;
+  let context, browser, cleanup;
   try {
-    ({ context, cleanup } = await getContext(chromium, { headless: true }));
+    ({ context, browser, cleanup } = await getContext(chromium, { headless: true }));
   } catch (e) {
     console.error(e.message);
     process.exit(4);
   }
 
-  const usage = await capture(context, "usage", USAGE_URL, parseUsageCredits, readUsageSwitch);
-  const api = await capture(context, "api", API_URL, parseApiCredits);
-  const apiLimit = await capture(context, "api-limit", API_LIMIT_URL, parseApiLimit, undefined, "monthlyLimit");
-  const codex = await capture(context, "codex", CODEX_URL, parseCodexResets, undefined, "available");
-  await cleanup();
+  let page = null;
+  let usage, api, apiLimit, codex;
+  try {
+    page = await acquireScraperPage(context, { browser });
+    usage = await capture(page, "usage", USAGE_URL, parseUsageCredits, readUsageSwitch);
+    api = await capture(page, "api", API_URL, parseApiCredits);
+    apiLimit = await capture(page, "api-limit", API_LIMIT_URL, parseApiLimit, undefined, "monthlyLimit");
+    codex = await capture(page, "codex", CODEX_URL, parseCodexResets, undefined, "available");
+  } finally {
+    await parkScraperPage(page);
+    await cleanup();
+  }
 
   let previous = {};
   try { previous = JSON.parse(fs.readFileSync(CREDITS_PATH, "utf8")); } catch {}

@@ -12,7 +12,7 @@
  */
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { getContext, readBodyText } = require("./lib/browser");
+const { getContext, acquireScraperPage, parkScraperPage, readBodyText } = require("./lib/browser");
 const { parseUsageCredits, parseApiLimit } = require("./credits");
 
 const USAGE_URL = "https://claude.ai/settings/usage";
@@ -80,21 +80,20 @@ async function main() {
     process.exit(2);
   }
   const { chromium } = require("playwright");
-  const { context, cleanup } = await getContext(chromium, { headless: true });
+  const { context, browser, cleanup } = await getContext(chromium, { headless: true });
   let failure = null;
+  let page = null;
   try {
-    const page = await context.newPage();
-    try {
-      await page.goto(spec.url, { waitUntil: "domcontentloaded", timeout: 45000 });
-      await page.waitForTimeout(6000);
-      await spec.run(page, arg);
-    } finally {
-      await page.close();
-    }
+    page = await acquireScraperPage(context, { browser });
+    await page.goto(spec.url, { waitUntil: "domcontentloaded", timeout: 45000 });
+    await page.waitForTimeout(6000);
+    await spec.run(page, arg);
   } catch (e) {
     failure = e;
+  } finally {
+    await parkScraperPage(page);
+    await cleanup();
   }
-  await cleanup();
   if (failure) {
     console.error(`[credits_control] ${action} failed: ${failure.message}`);
     process.exit(1);
