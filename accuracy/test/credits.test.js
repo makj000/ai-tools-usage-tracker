@@ -3,7 +3,7 @@
 
 const assert = require('assert');
 const { SCRAPER_IDLE_URL, ensurePageTarget, acquireScraperPage, parkScraperPage } = require('../lib/browser.js');
-const { parseUsageCredits, parseApiCredits, parseApiLimit, parseClaudeResets, parseCodexResets, mergeSection } = require('../credits.js');
+const { parseUsageCredits, parseApiCredits, parseApiLimit, parseClaudeResets, parseCodexResets, parseCodexFiveHour, mergeSection } = require('../credits.js');
 
 let passed = 0;
 let failed = 0;
@@ -135,6 +135,14 @@ test('parses the Codex resets count and every expiry, ignoring text after the Cr
 
 test('Codex page without a resets section reports unknown, not zero', () => {
   assert.strictEqual(parseCodexResets('5-hour limit\n51% left', NOW).available, null);
+});
+
+test('parses the Codex 5-hour countdown into a reset time', () => {
+  const text = '5-hour limit\nResets in 1h 28m\n100% left\nWeekly limit\nResets in 4d 15h\n16% left';
+  assert.deepStrictEqual(parseCodexFiveHour(text, NOW), {
+    pct: 100, isRemaining: true, resetEpoch: Math.floor(NOW.getTime() / 1000) + 88 * 60,
+  });
+  assert.strictEqual(parseCodexFiveHour('5-hour limit\n51% left', NOW), null);
 });
 
 test('infers next year for an expiry date that already passed', () => {
