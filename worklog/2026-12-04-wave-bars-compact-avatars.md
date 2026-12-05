@@ -12,3 +12,7 @@
 - Added `menubar/Sources/PaceBar.swift` (pure helpers for pace level, activity bucket extraction, and wave thickness) plus `menubar/test/pace-bar.test.js` and `menubar/test/pace_bar/main.swift` (fixed floating-point boundary tolerance at exactly 15 pts ahead).
 - Updated `menubar/Sources/main.swift`, `menubar/test/hover-layout.test.js`, and `CLAUDE.md` (Menu Bar Avatars section).
 - Full `npm test` passed; release menu bar app built and restarted on v3.136.0; committed and pushed as v3.137.0.
+
+## Open follow-ups
+- 2026-12-04: Kejia approved adding a `depleted` mood for a future session: shown when the 5h or weekly limit is at 100%, ranked above `exhausted` (which then means 90-99%). Proposed look: slumped asleep next to an unplugged battery, with time until reset. Not started.
+- Cold-start path (debug Chrome quit, then the hourly credits job relaunches it headed) not yet observed live.
