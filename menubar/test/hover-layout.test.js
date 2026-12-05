@@ -372,8 +372,9 @@ test("uses a thick 2.5pt border for all menu bar agent cards and removes accurac
 test("hides the legacy 4 horizontal bars in avatar mode while preserving bars-only mode", () => {
   assert.match(source, /if !avatars\.isEmpty \{[\s\S]*?drawProvider\(x: originX, width: providerWidth, provider: provider, avatar: avatar\)/);
   assert.match(source, /drawDeepSeekClock\(x: originX, width: deepSeekWidth, avatar: avatar\)/);
-  assert.match(source, /CombinedBarView\.avatarStripWidth\([\s\S]*?extraWidth: max\(plan\.barWidth - 10, 0\)/);
-  assert.match(source, /let width = max\(minContentWidth, bgRect\.width - Self\.avatarPadding \* 2\)/);
+  assert.doesNotMatch(source, /extraWidth/);
+  assert.match(source, /\] \+ \(avatarMode \? \[\] : \[\n\s+\.slider\(label: "Width"/);
+  assert.match(source, /let width = Self\.avatarContentWidth\(pixel: pixel, showFaces: showFaces\)/);
   assert.match(source, /if let avatar \{\s*\n\s*let layout = avatarLayout\(in: bgRect\)\s*\n\s*drawAgentSprite\(avatar, layout: layout\)\s*\n\s*drawAvatarBars\(layout: layout, provider: provider\)\s*\n\s*\} else \{/);
   assert.match(source, /drawAvatarBorder\(in: bgRect, theme: ProviderTheme\(tint: Self\.deepSeekBorderColor\)\)/);
   assert.doesNotMatch(source, /private func drawAvatar\(/);
@@ -428,7 +429,8 @@ test("avatar slot: optional face, one 5h wave bar, lifted mood prop, one weekly 
   assert.match(source, /title: showFaces \? "Hide Faces" : "Show Faces"/);
   assert.doesNotMatch(source, /layout\.timeBar/);
   assert.match(source, /drawWaveBar\(layout\.usageBar, vertical: true, used: provider\.topPct, time: provider\.windowTimePct/);
-  assert.match(source, /drawWaveBar\(weeklyRect, vertical: false, used: provider\.bottomPct, time: provider\.weekTimePct/);
+  assert.match(source, /drawWaveBar\(layout\.weeklyBar, vertical: true, used: provider\.bottomPct, time: provider\.weekTimePct/);
+  assert.match(source, /let weeklyBar = NSRect\(x: area\.maxX - Self\.sideBarWidth/);
   assert.match(source, /paceColor\(PaceBar\.level\(used:/);
   assert.match(source, /PaceBar\.thickness\(activity, at: f\)/);
   assert.doesNotMatch(source, /TimeMarkerStyle/);
@@ -439,9 +441,9 @@ test("avatar slot: optional face, one 5h wave bar, lifted mood prop, one weekly 
   assert.match(source, /\} else if avatar != nil \{\n\s+drawAvatarBorder\(in: bgRect, theme: provider\.theme\)/);
   assert.match(avatarSource, /static func propRowShift\(_ grid: \[\[Character\]\]\) -> Int/);
   assert.match(avatarSource, /static let propMaxBottomRow = 10/);
-  assert.match(source, /let room = barHeight - avatarInsetY \* 2 - weeklyBarHeight - bottomBarGap/);
-  assert.match(source, /return sideBarWidth \+ sideBarGap \+ face \+ CGFloat\(AgentSprite\.propColumnCount\) \* pixel/);
-  assert.match(source, /static let weeklyBarHeight: CGFloat = 4/);
+  assert.match(source, /let room = barHeight - avatarInsetY \* 2\n/);
+  assert.match(source, /return \(sideBarWidth \+ sideBarGap\) \* 2 \+ face \+ CGFloat\(AgentSprite\.propColumnCount\) \* pixel/);
+  assert.doesNotMatch(source, /weeklyBarHeight/);
   assert.match(source, /static let avatarBorderWidth: CGFloat = 2/);
 });
 

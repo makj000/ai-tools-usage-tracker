@@ -267,8 +267,6 @@ final class CombinedBarView: NSView {
     static let avatarFaceScale: CGFloat = 0.78
     static let sideBarWidth: CGFloat = 4
     static let sideBarGap: CGFloat = 1
-    static let bottomBarGap: CGFloat = 1
-    static let weeklyBarHeight: CGFloat = 4
     static let avatarBorderWidth: CGFloat = 2
     /// Border width plus room for the time tick's overhang around the wave bars.
     static let avatarInsetY: CGFloat = 3
@@ -277,17 +275,17 @@ final class CombinedBarView: NSView {
     static let timeTickOverhang: CGFloat = 1
 
     /// Sprite pixel size: the auto-fit scaled size, shrunk if needed so the lifted mood prop
-    /// (rows 0...propMaxBottomRow) plus the weekly wave bar fit the card height.
+    /// (rows 0...propMaxBottomRow) fits the card height inside the border.
     static func avatarPixel(barHeight: CGFloat, scale: CGFloat) -> CGFloat {
         let scaled = effectiveAvatarHeight(barHeight: barHeight, scale: scale) / CGFloat(AgentSprite.gridHeight)
-        let room = barHeight - avatarInsetY * 2 - weeklyBarHeight - bottomBarGap
+        let room = barHeight - avatarInsetY * 2
         return max(0.5, min(scaled, room / CGFloat(AgentSprite.propMaxBottomRow + 1)))
     }
 
-    /// One vertical 5h wave bar, then the (optional, shrunken) face, then the mood prop.
+    /// Vertical 5h wave bar, the (optional, shrunken) face, the mood prop, then the vertical weekly wave bar.
     static func avatarContentWidth(pixel: CGFloat, showFaces: Bool) -> CGFloat {
         let face = showFaces ? CGFloat(AgentSprite.faceColumns) * pixel * avatarFaceScale : 0
-        return sideBarWidth + sideBarGap + face + CGFloat(AgentSprite.propColumnCount) * pixel
+        return (sideBarWidth + sideBarGap) * 2 + face + CGFloat(AgentSprite.propColumnCount) * pixel
     }
 
     static func avatarSlotWidth(height: CGFloat, scale: CGFloat = 1.0, showFaces: Bool) -> CGFloat {
@@ -304,12 +302,12 @@ final class CombinedBarView: NSView {
         return avatarPadding * 2 + clockDiameter + 1.5 + face + prop
     }
 
-    static func avatarStripWidth(providerCount: Int, hasDeepSeekClock: Bool, height: CGFloat, scale: CGFloat = 1.0, showFaces: Bool, extraWidth: CGFloat = 0) -> CGFloat {
+    static func avatarStripWidth(providerCount: Int, hasDeepSeekClock: Bool, height: CGFloat, scale: CGFloat = 1.0, showFaces: Bool) -> CGFloat {
         let clockColumns = hasDeepSeekClock ? 1 : 0
         let columnCount = providerCount + clockColumns
         guard columnCount > 0 else { return 0 }
         let totalGap = sectionGap * CGFloat(max(columnCount - 1, 0))
-        let providersWidth = CGFloat(providerCount) * avatarSlotWidth(height: height, scale: scale, showFaces: showFaces) + max(extraWidth, 0)
+        let providersWidth = CGFloat(providerCount) * avatarSlotWidth(height: height, scale: scale, showFaces: showFaces)
         let deepSeekWidth = hasDeepSeekClock ? deepSeekAvatarCardWidth(height: height, scale: scale, showFaces: showFaces) : 0
         return providersWidth + deepSeekWidth + totalGap
     }
@@ -380,35 +378,33 @@ final class CombinedBarView: NSView {
         let area: NSRect
         let pixel: CGFloat
         let usageBar: NSRect
+        let weeklyBar: NSRect
         let face: NSRect?
         let propMinX: CGFloat
-        let weeklyMinX: CGFloat
+        let spriteTop: CGFloat
     }
 
-    /// Uses the full card height inside the border: the 5h wave bar spans it, the prop (and optional
-    /// face) centers above the weekly wave bar, and the weekly wave bar stretches across the card width.
+    /// Both wave bars run the full card height inside the border: 5h on the left, weekly on the
+    /// right, with the (optional) face and mood prop centered between them.
     private func avatarLayout(in bgRect: NSRect) -> AvatarLayout {
         let pixel = Self.avatarPixel(barHeight: bgRect.height, scale: avatarScale)
-        let minContentWidth = Self.avatarContentWidth(pixel: pixel, showFaces: showFaces)
-        let width = max(minContentWidth, bgRect.width - Self.avatarPadding * 2)
+        let width = Self.avatarContentWidth(pixel: pixel, showFaces: showFaces)
         let height = bgRect.height - Self.avatarInsetY * 2
         let area = NSRect(x: bgRect.minX + (bgRect.width - width) / 2, y: bgRect.minY + Self.avatarInsetY, width: width, height: height)
         let usageBar = NSRect(x: area.minX, y: area.minY, width: Self.sideBarWidth, height: height)
-        let barsTop = area.minY + Self.weeklyBarHeight + Self.bottomBarGap
-        let weeklyMinX = usageBar.maxX + Self.sideBarGap
-        let rightColWidth = max(area.maxX - weeklyMinX, 0)
-        let propWidth = CGFloat(AgentSprite.propColumnCount) * pixel
-        let faceSide = showFaces ? min(CGFloat(AgentSprite.faceColumns) * pixel * Self.avatarFaceScale, area.maxY - barsTop) : 0
-        let spriteWidth = faceSide + propWidth
-        let spriteMinX = weeklyMinX + max((rightColWidth - spriteWidth) / 2, 0)
+        let weeklyBar = NSRect(x: area.maxX - Self.sideBarWidth, y: area.minY, width: Self.sideBarWidth, height: height)
+        let propHeight = CGFloat(AgentSprite.propMaxBottomRow + 1) * pixel
+        let faceSide = showFaces ? min(CGFloat(AgentSprite.faceColumns) * pixel * Self.avatarFaceScale, propHeight) : 0
+        let spriteMinX = usageBar.maxX + Self.sideBarGap
         let face: NSRect? = showFaces
-            ? NSRect(x: spriteMinX, y: area.maxY - faceSide, width: faceSide, height: faceSide)
+            ? NSRect(x: spriteMinX, y: area.midY - faceSide / 2, width: faceSide, height: faceSide)
             : nil
-        return AvatarLayout(area: area, pixel: pixel, usageBar: usageBar, face: face, propMinX: spriteMinX + faceSide, weeklyMinX: weeklyMinX)
+        return AvatarLayout(area: area, pixel: pixel, usageBar: usageBar, weeklyBar: weeklyBar, face: face,
+                            propMinX: spriteMinX + faceSide, spriteTop: area.midY + propHeight / 2)
     }
 
     private func drawAgentSprite(_ avatar: AgentAvatar, layout: AvatarLayout) {
-        AgentSprite.drawParts(avatar, frame: avatarFrame, top: layout.area.maxY, pixel: layout.pixel, faceRect: layout.face, propMinX: layout.propMinX, view: self)
+        AgentSprite.drawParts(avatar, frame: avatarFrame, top: layout.spriteTop, pixel: layout.pixel, faceRect: layout.face, propMinX: layout.propMinX, view: self)
     }
 
     private static let deepSeekBorderColor = NSColor(calibratedRed: 0.30, green: 0.42, blue: 0.996, alpha: 1)
@@ -539,8 +535,7 @@ final class CombinedBarView: NSView {
         if provider.hasTopBar {
             drawWaveBar(layout.usageBar, vertical: true, used: provider.topPct, time: provider.windowTimePct, activity: provider.windowActivity)
         }
-        let weeklyRect = NSRect(x: layout.weeklyMinX, y: layout.area.minY, width: layout.area.maxX - layout.weeklyMinX, height: Self.weeklyBarHeight)
-        drawWaveBar(weeklyRect, vertical: false, used: provider.bottomPct, time: provider.weekTimePct, activity: provider.weekActivity)
+        drawWaveBar(layout.weeklyBar, vertical: true, used: provider.bottomPct, time: provider.weekTimePct, activity: provider.weekActivity)
     }
 
     private static let waveTrackColor = NSColor(white: 0.89, alpha: 1.0)
@@ -3154,8 +3149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         scheduleAutoFitCheck(delay: 0.6)
     }
 
-    /// In avatars mode the Width slider (10..120) adds 0..110pt across the provider cards,
-    /// stretching their horizontal weekly wave bars; in bars-only mode it sizes the whole strip.
+    /// Avatar cards have a fixed width; the Width slider (shown only in bars-only mode) sizes the strip there.
     private func applyDisplayMode() {
         let effectiveStep = hasWideExternalDisplay() ? 0 : autoFitShrinkStep
         let plan = MenuBarFitPlanner.plan(
@@ -3170,8 +3164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 hasDeepSeekClock: barView.drawsDeepSeekClock,
                 height: barH,
                 scale: plan.avatarScale,
-                showFaces: showFaces,
-                extraWidth: max(plan.barWidth - 10, 0)
+                showFaces: showFaces
             )
             : plan.barWidth
         barView.avatarScale = plan.avatarScale
@@ -3415,10 +3408,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.showUsageHover()
             },
             .infoBadge(title: "Moods", symbolName: "info.circle", toolTip: AgentMood.legendTooltip),
+        ] + (avatarMode ? [] : [
             .slider(label: "Width", value: Double(barItemWidth), minValue: 10, maxValue: 120) { [weak self] newWidth in
                 self?.applyBarWidth(newWidth)
             },
-        ]))
+        ])))
         var debugLine: [HoverRow] = []
         if let resultTitle = lastDebugStatus?.resultTitle() {
             let tint: NSColor? = switch lastDebugStatus?.status {
