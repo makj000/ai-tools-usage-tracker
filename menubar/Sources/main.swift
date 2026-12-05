@@ -2022,7 +2022,7 @@ final class HoverTooltipPanel {
         let moods = AgentMood.legendEntries.filter { !$0.isOverlay }
         let overlays = AgentMood.legendEntries.filter { $0.isOverlay }
 
-        let header = NSTextField(labelWithString: "小人心情说明 / Avatar moods (7 states)")
+        let header = NSTextField(labelWithString: "小人心情说明 / Avatar moods (8 states)")
         header.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         header.textColor = .labelColor
         header.sizeToFit()

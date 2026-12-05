@@ -14,5 +14,5 @@
 - Full `npm test` passed; release menu bar app built and restarted on v3.136.0; committed and pushed as v3.137.0.
 
 ## Open follow-ups
-- 2026-12-04: Kejia approved adding a `depleted` mood for a future session: shown when the 5h or weekly limit is at 100%, ranked above `exhausted` (which then means 90-99%). Proposed look: slumped asleep next to an unplugged battery, with time until reset. Not started.
+- 2026-12-04: Kejia approved adding a `depleted` mood for a future session: shown when the 5h or weekly limit is at 100%, ranked above `exhausted` (which then means 90-99%). Proposed look: slumped asleep next to an unplugged battery, with time until reset. Implemented 2026-12-04 in v3.138.0 (no time-until-reset text: too small for the pixel sprite).
 - Cold-start path (debug Chrome quit, then the hourly credits job relaunches it headed) not yet observed live.

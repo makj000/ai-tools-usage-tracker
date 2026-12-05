@@ -238,6 +238,39 @@ enum AgentSprite {
                     "KKKKKKK.",
                 ], x: 15, y: 2)
             }
+        case .depleted:
+            // Slumped asleep: heavy closed eyes and a flat mouth, next to an empty, unplugged battery.
+            stamp([
+                "..........",
+                "KKK....KKK",
+                "..........",
+                "..........",
+                "...KKKK...",
+            ], x: 2, y: 6)
+            let edge = alt ? "R" : "K"
+            if state.overtime {
+                stamp([
+                    "\(edge)\(edge)\(edge)\(edge)\(edge)\(edge)\(edge).",
+                    "\(edge)WWWWW\(edge).",
+                    "\(edge)WWWWW\(edge).",
+                    "\(edge)WWWWW\(edge).",
+                    "\(edge)\(edge)\(edge)\(edge)\(edge)\(edge)\(edge).",
+                ], x: 15, y: 6)
+            } else {
+                stamp([
+                    "..\(edge)\(edge)\(edge)...",
+                    "\(edge)\(edge)\(edge)\(edge)\(edge)\(edge)\(edge).",
+                    "\(edge)WWWWW\(edge).",
+                    "\(edge)WWWWW\(edge).",
+                    "\(edge)WWWWW\(edge).",
+                    "\(edge)WWWWW\(edge).",
+                    "\(edge)\(edge)\(edge)\(edge)\(edge)\(edge)\(edge).",
+                    "........",
+                    "K.K.....",
+                    "KKK.....",
+                    ".K......",
+                ], x: 15, y: 0)
+            }
         case .ghost:
             for y in 0..<gridHeight {
                 for x in 0..<gridWidth {
@@ -370,6 +403,8 @@ extension AgentSprite {
         var bodyColor = kind.bodyColor(col: col, row: row)
         if mood == .exhausted {
             bodyColor = bodyColor.blended(withFraction: 0.45, of: .gray) ?? bodyColor
+        } else if mood == .depleted {
+            bodyColor = bodyColor.blended(withFraction: 0.6, of: .gray) ?? bodyColor
         }
         switch ch {
         case "B": return bodyColor
