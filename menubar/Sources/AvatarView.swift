@@ -337,29 +337,37 @@ extension AgentSprite {
     /// Columns `0..<faceColumns` hold the face; the mood prop fills the remaining columns.
     static let faceColumns = 14
     static var propColumnCount: Int { gridWidth - faceColumns }
-    /// The menu bar lifts the mood prop so it ends on this row, leaving the bottom rows for the weekly bars.
-    static let propMaxBottomRow = 10
 
-    /// Rows to lift the mood prop so its lowest pixel is at most `propMaxBottomRow`, without clipping its top.
-    static func propRowShift(_ grid: [[Character]]) -> Int {
-        var top = Int.max
-        var bottom = -1
+    /// Tight bounding box of non-transparent prop cells (`col >= faceColumns`), or nil if empty.
+    static func propBounds(_ grid: [[Character]]) -> (minCol: Int, maxCol: Int, minRow: Int, maxRow: Int)? {
+        var minCol = Int.max, maxCol = -1
+        var minRow = Int.max, maxRow = -1
         for (row, line) in grid.enumerated() {
             for col in faceColumns..<gridWidth where line[col] != "." {
-                top = min(top, row)
-                bottom = max(bottom, row)
+                minCol = min(minCol, col)
+                maxCol = max(maxCol, col)
+                minRow = min(minRow, row)
+                maxRow = max(maxRow, row)
             }
         }
-        guard bottom >= 0 else { return 0 }
-        return min(top, max(0, bottom - propMaxBottomRow))
+        guard maxRow >= 0 else { return nil }
+        return (minCol, maxCol, minRow, maxRow)
     }
 
-    /// Menu bar drawing: the face (when `faceRect` is set) is scaled into `faceRect`; the mood prop keeps
-    /// `pixel` size, starts at `propMinX`, and is lifted by `propRowShift` from `top`.
-    static func drawParts(_ avatar: AgentAvatar, frame: Int, top: CGFloat, pixel: CGFloat, faceRect: NSRect?, propMinX: CGFloat, view: NSView) {
+    /// Menu bar drawing: the face (when `faceRect` is set) fills `faceRect`; the mood prop is fitted
+    /// to its tight pixel bounds so it fills `propRect` (centered, square pixels, full height).
+    static func drawParts(_ avatar: AgentAvatar, frame: Int, faceRect: NSRect?, propRect: NSRect, view: NSView) {
         let grid = grid(kind: avatar.kind, state: avatar.state, frame: frame)
-        let shift = propRowShift(grid)
         let alpha: CGFloat = avatar.state.mood == .ghost ? 0.55 : 1
+        let bounds = propBounds(grid)
+        let propMetrics: (minCol: Int, minRow: Int, pixel: CGFloat, originX: CGFloat, topY: CGFloat)? = bounds.map { b in
+            let cols = CGFloat(b.maxCol - b.minCol + 1)
+            let rows = CGFloat(b.maxRow - b.minRow + 1)
+            let p = min(propRect.height / rows, propRect.width / cols)
+            let drawnW = cols * p
+            let drawnH = rows * p
+            return (b.minCol, b.minRow, p, propRect.midX - drawnW / 2, propRect.midY + drawnH / 2)
+        }
         for (row, line) in grid.enumerated() {
             for (col, ch) in line.enumerated() {
                 let cell: NSRect
@@ -368,7 +376,13 @@ extension AgentSprite {
                     let size = faceRect.width / CGFloat(faceColumns)
                     cell = NSRect(x: faceRect.minX + CGFloat(col) * size, y: faceRect.maxY - CGFloat(row + 1) * size, width: size, height: size)
                 } else {
-                    cell = NSRect(x: propMinX + CGFloat(col - faceColumns) * pixel, y: top - CGFloat(row - shift + 1) * pixel, width: pixel, height: pixel)
+                    guard let m = propMetrics else { continue }
+                    cell = NSRect(
+                        x: m.originX + CGFloat(col - m.minCol) * m.pixel,
+                        y: m.topY - CGFloat(row - m.minRow + 1) * m.pixel,
+                        width: m.pixel,
+                        height: m.pixel
+                    )
                 }
                 guard let color = color(for: ch, kind: avatar.kind, mood: avatar.state.mood, col: col, row: row) else { continue }
                 color.withAlphaComponent(alpha).setFill()

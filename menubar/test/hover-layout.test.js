@@ -374,7 +374,7 @@ test("hides the legacy 4 horizontal bars in avatar mode while preserving bars-on
   assert.match(source, /drawDeepSeekClock\(x: originX, width: deepSeekWidth, avatar: avatar\)/);
   assert.doesNotMatch(source, /extraWidth/);
   assert.match(source, /\] \+ \(avatarMode \? \[\] : \[\n\s+\.slider\(label: "Width"/);
-  assert.match(source, /let width = Self\.avatarContentWidth\(pixel: pixel, showFaces: showFaces\)/);
+  assert.match(source, /let width = Self\.avatarContentWidth\(barHeight: bgRect\.height, scale: avatarScale, showFaces: showFaces\)/);
   assert.match(source, /if let avatar \{\s*\n\s*let layout = avatarLayout\(in: bgRect\)\s*\n\s*drawAgentSprite\(avatar, layout: layout\)\s*\n\s*drawAvatarBars\(layout: layout, provider: provider\)\s*\n\s*\} else \{/);
   assert.match(source, /drawAvatarBorder\(in: bgRect, theme: ProviderTheme\(tint: Self\.deepSeekBorderColor\)\)/);
   assert.doesNotMatch(source, /private func drawAvatar\(/);
@@ -404,7 +404,7 @@ test("draws wide hatless/footless avatars with large faces and oversized side pr
   assert.match(avatarSource, /final class AgentSpritePreviewView: NSView/);
   assert.match(avatarSource, /init\(state: AgentMoodState, kind: AgentKind = \.outline/);
   assert.match(avatarSource, /if kind == \.outline/);
-  assert.match(source, /avatarContentWidth\(pixel: avatarPixel\(barHeight: height, scale: scale\), showFaces: showFaces\) \+ avatarPadding \* 2/);
+  assert.match(source, /avatarContentWidth\(barHeight: height, scale: scale, showFaces: showFaces\) \+ avatarPadding \* 2/);
   assert.match(source, /makeMoodLegendView\(\)/);
   assert.match(source, /AgentSpritePreviewView\(state: entry\.state/);
 });
@@ -421,9 +421,10 @@ test("auto-shrinks when macOS hides or clips an overflowing status item and rest
   assert.match(source, /NSApplication\.didChangeScreenParametersNotification/);
   assert.match(source, /NSWindow\.didChangeOcclusionStateNotification/);
   assert.match(source, /clearSavedStatusItemPositions\(\)/);
+  assert.match(source, /private func restoreAutoFitIfRoom\(\)/);
 });
 
-test("avatar slot: optional face, one 5h wave bar, lifted mood prop, one weekly wave bar, agent border", () => {
+test("avatar slot: optional face, one 5h wave bar, full-height mood prop, one weekly wave bar, agent border", () => {
   const avatarSource = fs.readFileSync(path.join(__dirname, "..", "Sources", "AvatarView.swift"), "utf8");
   assert.match(source, /UserDefaults\.standard\.object\(forKey: "showFaces"\) as\? Bool \?\? false/);
   assert.match(source, /title: showFaces \? "Hide Faces" : "Show Faces"/);
@@ -439,10 +440,10 @@ test("avatar slot: optional face, one 5h wave bar, lifted mood prop, one weekly 
   assert.match(source, /static let timeTickOverhang: CGFloat = 1/);
   assert.match(source, /static let sideBarWidth: CGFloat = 4/);
   assert.match(source, /\} else if avatar != nil \{\n\s+drawAvatarBorder\(in: bgRect, theme: provider\.theme\)/);
-  assert.match(avatarSource, /static func propRowShift\(_ grid: \[\[Character\]\]\) -> Int/);
-  assert.match(avatarSource, /static let propMaxBottomRow = 10/);
-  assert.match(source, /let room = barHeight - avatarInsetY \* 2\n/);
-  assert.match(source, /return \(sideBarWidth \+ sideBarGap\) \* 2 \+ face \+ CGFloat\(AgentSprite\.propColumnCount\) \* pixel/);
+  assert.match(avatarSource, /static func propBounds\(_ grid: \[\[Character\]\]\)/);
+  assert.match(avatarSource, /let p = min\(propRect\.height \/ rows, propRect\.width \/ cols\)/);
+  assert.match(source, /static func propInnerHeight\(barHeight: CGFloat\) -> CGFloat \{\n\s+max\(8, barHeight - avatarBorderWidth \* 2\)/);
+  assert.match(source, /return \(sideBarWidth \+ sideBarGap\) \* 2 \+ face \+ faceGap \+ propSlotWidth\(barHeight: barHeight, scale: scale\)/);
   assert.doesNotMatch(source, /weeklyBarHeight/);
   assert.match(source, /static let avatarBorderWidth: CGFloat = 2/);
 });
