@@ -7,11 +7,12 @@ GUI_DOMAIN="gui/$(id -u)"
 
 mkdir -p "$TARGET_DIR" "$ROOT/logs"
 
-# Launch agents: the menu bar app, the hourly credits refresh, and the advisor.
+# Launch agents: the menu bar app, the hourly credits refresh, the advisor, and the 5h warm-up.
 LABELS=(
   "com.ai-tools-usage-tracker.menubar"
   "com.ai-tools-usage-tracker.accuracy"
   "com.ai-tools-usage-tracker.advisor"
+  "com.ai-tools-usage-tracker.warmup"
 )
 
 for LABEL in "${LABELS[@]}"; do
