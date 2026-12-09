@@ -108,6 +108,17 @@ function parseCodexResets(text, now = new Date()) {
   return { available: count ? Number(count[1]) : null, expiries: parseExpiries(section, now) };
 }
 
+// The Codex page shows the 5-hour limit only as a countdown ("Resets in 1h 28m"),
+// so the reset time is the capture time plus that countdown.
+function parseCodexFiveHour(text, now = new Date()) {
+  const m = /5-hour limit\s+Resets in((?:\s*\d+\s*[dhm])+)\s+(\d+)%\s+(left|used)/i.exec(text || "");
+  if (!m) return null;
+  const unitSec = { d: 86400, h: 3600, m: 60 };
+  let sec = 0;
+  for (const [, n, unit] of m[1].matchAll(/(\d+)\s*([dhm])/gi)) sec += Number(n) * unitSec[unit.toLowerCase()];
+  return { pct: Number(m[2]), isRemaining: m[3].toLowerCase() === "left", resetEpoch: Math.floor(now.getTime() / 1000) + sec };
+}
+
 // The "use usage credits past a plan limit" switch has no text of its own, so
 // read its aria-checked state from the DOM.
 async function readUsageSwitch(page) {
@@ -179,7 +190,8 @@ async function main() {
     usage = await capture(page, "usage", USAGE_URL, parseUsageCredits, readUsageSwitch);
     api = await capture(page, "api", API_URL, parseApiCredits);
     apiLimit = await capture(page, "api-limit", API_LIMIT_URL, parseApiLimit, undefined, "monthlyLimit");
-    codex = await capture(page, "codex", CODEX_URL, parseCodexResets, undefined, "available");
+    codex = await capture(page, "codex", CODEX_URL,
+      (t) => ({ ...parseCodexResets(t), fiveHour: parseCodexFiveHour(t) }), undefined, "available");
   } finally {
     await parkScraperPage(page);
     await cleanup();
@@ -211,7 +223,7 @@ async function main() {
   console.log(`[credits] usage=${out.usage.status} api=${out.api.status} resets.claude=${out.resets.claude.status} resets.codex=${out.resets.codex.status}`);
 }
 
-module.exports = { parseUsageCredits, parseApiCredits, parseApiLimit, parseClaudeResets, parseCodexResets, mergeSection };
+module.exports = { parseUsageCredits, parseApiCredits, parseApiLimit, parseClaudeResets, parseCodexResets, parseCodexFiveHour, mergeSection };
 
 if (require.main === module) {
   main().catch((e) => { console.error(e); process.exit(1); });

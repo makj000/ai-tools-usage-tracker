@@ -401,6 +401,36 @@ test("keeps Codex 5h percentage output when only a projected window exists", () 
   assert.match(data.primary.detail, /^resets /);
 });
 
+test("uses the hourly official-page 5h reset instead of rolling a stale anchor forward", () => {
+  // 2026-12-05: last seen reset 01:29 PST rolled forward to 11:29, but a new
+  // window started at 05:00 and the official page said it resets at 10:00.
+  const nowSec = Math.floor(Date.parse("2026-12-05T16:32:00.000Z") / 1000);
+  const staleFiveHourReset = Math.floor(Date.parse("2026-12-05T09:29:00.000Z") / 1000);
+  const officialReset = Math.floor(Date.parse("2026-12-05T18:00:00.000Z") / 1000);
+  const credits = {
+    resets: {
+      codex: {
+        available: 2,
+        expiries: [],
+        fiveHour: { pct: 100, isRemaining: true, resetEpoch: officialReset },
+        asOf: "2026-12-05T15:48:40.288Z",
+        status: "ok",
+      },
+    },
+  };
+  const options = { nowSec, fiveHourResetAnchor: staleFiveHourReset, threads: [], rateLimits: null };
+
+  const data = buildMenubarData([], { ...options, credits });
+  assert.strictEqual(data.primary.endEpoch, officialReset);
+  assert.strictEqual(data.primary.usageDisplay, "0% used");
+
+  const stale = buildMenubarData([], {
+    ...options,
+    credits: { resets: { codex: { ...credits.resets.codex, asOf: "2026-12-05T12:00:00.000Z" } } },
+  });
+  assert.strictEqual(stale.primary.endEpoch, Math.floor(Date.parse("2026-12-05T19:29:00.000Z") / 1000));
+});
+
 test("projects a 5h reset window for estimated local usage", () => {
   const nowSec = Math.floor(Date.parse("2026-07-14T19:40:00.000Z") / 1000);
   const staleFiveHourReset = Math.floor(Date.parse("2026-07-14T17:00:00.000Z") / 1000);

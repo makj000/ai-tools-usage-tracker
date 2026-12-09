@@ -132,6 +132,9 @@ cp claude/data/config.example.json claude/data/config.json
 `accuracy/credits.js` reads live credit balances, spend limits, and how many
 spendable usage-limit resets are left for Claude and Codex from the official
 pages, and writes them to `~/.claude/claude-credits.json` for the menu bar.
+It also keeps the Codex 5-hour countdown (`resets.codex.fiveHour`), which the
+Codex menu bar row uses for its reset time while that capture is under 2 hours
+old and the reset is still ahead; otherwise it falls back to its local estimate.
 It attaches over CDP to a dedicated, headed debug Chrome (`accuracy/launch_chrome.sh`,
 profile `accuracy/.chrome-cdp-profile`).
 

@@ -13,6 +13,7 @@ const MENUBAR_JSON_PATH = path.join(os.homedir(), ".codex", "codex-tracker-menub
 const OPENAI_CHAT_DIR = path.join(os.homedir(), "Library", "Application Support", "com.openai.chat");
 const ACCURACY_LATEST_PATH = path.join(path.dirname(ROOT), "accuracy", "snapshots", "latest.json");
 const ACCURACY_SNAPSHOTS_DIR = path.dirname(ACCURACY_LATEST_PATH);
+const CREDITS_PATH = path.join(os.homedir(), ".claude", "claude-credits.json");
 const TIME_ZONE = "America/Los_Angeles";
 const DAILY_CEILING_DAYS = 14;
 const WEEKLY_SERIES_DAYS = 56;
@@ -237,6 +238,33 @@ function detectOfficialWeeklyReset(currentUsage, previousUsage) {
 
 function readOfficialCodexUsage(options = {}) {
   if (options.officialUsage !== undefined) return options.officialUsage;
+  return readSnapshotCodexUsage(options) || readCreditsCodexUsage(options);
+}
+
+// accuracy/credits.js reads the official Codex usage page every hour and keeps
+// its 5-hour countdown in claude-credits.json. Without it the menu bar can only
+// roll an old reset time forward in 5h steps, which is wrong whenever the next
+// window started later than that old reset.
+function readCreditsCodexUsage(options = {}) {
+  const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
+  const maxAgeSec = options.officialUsageMaxAgeSec ?? OFFICIAL_USAGE_MAX_AGE_SEC;
+  let credits = options.credits;
+  if (credits === undefined) {
+    try {
+      credits = JSON.parse(fs.readFileSync(CREDITS_PATH, "utf8"));
+    } catch {
+      return null;
+    }
+  }
+  const codex = credits?.resets?.codex;
+  const fiveHour = codex?.fiveHour;
+  if (codex?.status !== "ok" || !codex.asOf || !Number.isInteger(fiveHour?.resetEpoch)) return null;
+  const capturedSec = Math.floor(Date.parse(codex.asOf) / 1000);
+  if (!Number.isFinite(capturedSec) || nowSec - capturedSec > maxAgeSec || fiveHour.resetEpoch <= nowSec) return null;
+  return { fiveHour, weekly: null, capturedAt: codex.asOf, fiveHourResetDetected: false, weeklyResetDetected: false };
+}
+
+function readSnapshotCodexUsage(options = {}) {
   const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
   const maxAgeSec = options.officialUsageMaxAgeSec ?? OFFICIAL_USAGE_MAX_AGE_SEC;
   let latest;
