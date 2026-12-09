@@ -305,13 +305,9 @@ final class CombinedBarView: NSView {
     }
 
     /// DeepSeek keeps its 24h pricing clock beside its face/mood prop (no 5h/weekly wave bars).
+    /// The clock takes the width the wave bars occupy on the other cards, so all four cards match.
     static func deepSeekAvatarCardWidth(height: CGFloat, scale: CGFloat = 1.0, showFaces: Bool) -> CGFloat {
-        let face = avatarFaceSide(barHeight: height, scale: scale, showFaces: showFaces)
-        let faceGap: CGFloat = showFaces ? 1 : 0
-        let prop = propSlotWidth(barHeight: height, scale: scale)
-        let clampedScale = max(0.5, min(1.0, scale))
-        let clockDiameter = max(7, floor((height - avatarInsetY * 2) * clampedScale))
-        return avatarPadding * 2 + clockDiameter + 1.5 + face + faceGap + prop
+        avatarSlotWidth(height: height, scale: scale, showFaces: showFaces)
     }
 
     static func avatarStripWidth(providerCount: Int, hasDeepSeekClock: Bool, height: CGFloat, scale: CGFloat = 1.0, showFaces: Bool) -> CGFloat {
@@ -780,7 +776,8 @@ final class CombinedBarView: NSView {
         let cx = avatar != nil ? (clockAreaX + clockAreaWidth / 2) : (x + width / 2)
         let cy = bounds.height / 2
         let rOuter = diameter / 2
-        let ringWidth = max(2.0, min(2.8, diameter * 0.2))
+        let compact = diameter < 12
+        let ringWidth = compact ? max(1.8, diameter * 0.22) : max(2.0, min(2.8, diameter * 0.2))
         let rCenter = rOuter - ringWidth / 2
 
         var laCalendar = Calendar(identifier: .gregorian)
@@ -854,11 +851,12 @@ final class CombinedBarView: NSView {
                 y: cy + sin(tickAngle * .pi / 180) * rCenter
             )
             NSColor(white: 0.10, alpha: 1.0).setFill()
-            NSBezierPath(ovalIn: NSRect(x: tickPoint.x - 1.5, y: tickPoint.y - 1.5, width: 3, height: 3)).fill()
+            let tickR: CGFloat = compact ? 1.0 : 1.5
+            NSBezierPath(ovalIn: NSRect(x: tickPoint.x - tickR, y: tickPoint.y - tickR, width: tickR * 2, height: tickR * 2)).fill()
         }
 
         // 4. The hand + center dot (dark ink on the opaque pure-white dial).
-        let handLength = max(rCenter - 1.0, 1)
+        let handLength = compact ? max(rCenter, 1) : max(rCenter - 1.0, 1)
         let handEnd = NSPoint(
             x: cx + cos(angle(forFraction: nowFraction) * .pi / 180) * handLength,
             y: cy + sin(angle(forFraction: nowFraction) * .pi / 180) * handLength
@@ -866,12 +864,13 @@ final class CombinedBarView: NSView {
         let hand = NSBezierPath()
         hand.move(to: NSPoint(x: cx, y: cy))
         hand.line(to: handEnd)
-        hand.lineWidth = 1.2
+        hand.lineWidth = compact ? 1.0 : 1.2
         hand.lineCapStyle = .round
         NSColor(white: 0.10, alpha: 1.0).setStroke()
         hand.stroke()
         NSColor(white: 0.10, alpha: 1.0).setFill()
-        NSBezierPath(ovalIn: NSRect(x: cx - 1.4, y: cy - 1.4, width: 2.8, height: 2.8)).fill()
+        let dotR: CGFloat = compact ? 0.7 : 1.4
+        NSBezierPath(ovalIn: NSRect(x: cx - dotR, y: cy - dotR, width: dotR * 2, height: dotR * 2)).fill()
     }
 
     private func pacificHourEpoch(hour: Int, calendar: Calendar, dayStart: Date) -> Double {
