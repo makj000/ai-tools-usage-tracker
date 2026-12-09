@@ -3410,7 +3410,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func showUsageHover() {
         cancelHideUsageHover()
         guard let button = statusItem.button else { return }
-        var rows: [HoverRow] = []
+        var rows: [HoverRow] = [
+            .line([.button(title: "Open all 3 official usage pages", tint: nil) { [weak self] in
+                self?.controllers.forEach { $0.openUsagePage() }
+            }, .button(title: "Restart", tint: .systemRed) { [weak self] in self?.runHoverRestartApp() }]),
+        ]
         for controller in controllers {
             let group = controller.hoverMenuRows(target: self)
             if group.isEmpty { continue }

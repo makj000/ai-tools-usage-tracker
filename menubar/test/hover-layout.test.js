@@ -60,6 +60,8 @@ test("uses the long one-click menu content for mouseover", () => {
   assert.match(source, /rows\.append\(\.text\("Version: \\\(AppVersion\.current\)", nil\)\)/);
   assert.match(source, /\.button\(\s*title: hoverRefreshInFlight \? "Refreshing…" : "Refresh",\s*tint: hoverRefreshInFlight \? \.secondaryLabelColor : nil\s*\)/);
   assert.match(source, /\.button\(title: "Restart", tint: nil\)/);
+  assert.strictEqual((source.match(/\.button\(title: "Restart", tint: nil\)/g) || []).length, 1);
+  assert.strictEqual((source.match(/\.button\(title: "Restart", tint: \.systemRed\)/g) || []).length, 1);
   assert.match(source, /\.slider\(label: "Width", value: Double\(barItemWidth\), minValue: 10, maxValue: 120\)/);
   assert.match(source, /\.button\(title: "Quit", tint: nil\)/);
 });
@@ -340,6 +342,13 @@ test("uses concise Dashboard and Official usage page link titles and puts DeepSe
   const deepseekSource = fs.readFileSync(path.join(__dirname, "..", "Sources", "DeepSeekStatusController.swift"), "utf8");
   assert.match(deepseekSource, /var sideRows: \[HoverRow\] = \[\s*\n\s*\.button\(title: "Official usage page"/);
   assert.doesNotMatch(deepseekSource, /Open DeepSeek Usage Page/);
+});
+
+test("opens the three agent usage pages from the right panel's first row", () => {
+  assert.match(source, /var rows: \[HoverRow\] = \[\s*\.line\(\[\.button\(title: "Open all 3 official usage pages", tint: nil\) \{ \[weak self\] in\s*self\?\.controllers\.forEach \{ \$0\.openUsagePage\(\) \}\s*\}, \.button\(title: "Restart", tint: \.systemRed\)/);
+  assert.match(source, /usagePageURL: URL\(string: "https:\/\/claude\.ai\/settings\/usage"\)/);
+  assert.match(source, /usagePageURL: URL\(string: "https:\/\/chatgpt\.com\/settings\/usage\?tab=overview"\)/);
+  assert.match(source, /usagePageURL: URL\(string: "https:\/\/antigravity\.google\.com\/remote\?settingsOpen=true&settingsScreen=General"\)/);
 });
 
 test("prefixes the weekly sparkline headline with 'weekly - ' and matches Five Hour font and color", () => {
